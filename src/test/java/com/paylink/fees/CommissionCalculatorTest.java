@@ -7,6 +7,8 @@ import java.time.LocalDate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.paylink.fees.CommissionCalculator;
+
 /**
  * Coded test cases of docs/testing/PayLink_Test_Cases.md.
  * Credits: test case templates and the Arrange-Act-Assert / Given-When-Then mapping come from
