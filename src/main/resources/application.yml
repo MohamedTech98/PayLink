@@ -7,6 +7,8 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate.type.preferred_instant_jdbc_type: TIMESTAMP
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -23,6 +25,34 @@ management:
     health:
       probes:
         enabled: true
+
+paylink:
+  limits:
+    basic-daily: 5000.00
+    verified-daily: 30000.00
+    single-min: 5.00
+    single-max: 10000.00
+  fees:
+    electricity-water-fixed: 2.50
+    mobile-percentage: 0.015
+    mobile-min: 1.00
+    internet-threshold: 200.00
+    internet-low: 2.00
+    internet-high: 4.00
+  commission:
+    agent-rate: 0.40
+  velocity:
+    max-payments: 5
+    window-seconds: 60
+    block-minutes: 10
+  biller:
+    timeout-seconds: 10
+    retry-intervals-minutes:
+      - 1
+      - 5
+      - 15
+  notifications:
+    max-retries: 3
 
 ---
 spring:
@@ -43,9 +73,7 @@ spring:
     activate:
       on-profile: local
   datasource:
-    url: jdbc:sqlserver://localhost:1433;databaseName=paylink;encrypt=true;trustServerCertificate=true
-    username: sa
-    password: ${DB_PASSWORD:ChangeThis_To-A_Strong_Local_Password_123!}
+    url: jdbc:sqlserver://localhost:1433;databaseName=paylink;encrypt=true;trustServerCertificate=true;integratedSecurity=true
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
   jpa:
     database-platform: org.hibernate.dialect.SQLServerDialect
