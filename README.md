@@ -23,7 +23,7 @@ The platform enables customers to pay electricity, water, mobile, and internet b
 
 PayLink also supports agent-assisted payments, service fees, commissions, and reconciliation with billers.
 
-> **Project status:** Under active development. The current repository provides the initial application and infrastructure foundation. Core business modules and integrations are part of the planned implementation.
+> **Project status:** Core account/wallet, payment-processing, biller-adapter, catalog, fee and commission code is present. Full production readiness is still in progress: JWT authentication, transactional after-commit RabbitMQ events, durable multi-instance scheduling, notifications and reconciliation remain cross-team work. The opt-in SQL Server/Docker suite validates the integrated Member 1/2/3 payment flows.
 
 ## Key Capabilities
 
@@ -103,7 +103,7 @@ stateDiagram-v2
 
 ## Supported Biller Integrations
 
-The project brief defines four biller integration scenarios:
+The project brief defines four biller integration scenarios. Three adapters are currently implemented; NetCo remains optional and is not seeded as an active catalog item until its CSV batch adapter is delivered:
 
 | Biller | Service | Integration Type |
 |---|---|---|
@@ -206,11 +206,24 @@ docker compose down -v
 
 ## Running Tests
 
-To run the Maven verification lifecycle locally, make sure Java 21 and Maven are installed:
+To run the standard unit-test and verification lifecycle locally, make sure Java 21 and Maven are installed:
 
-```bash
+```powershell
 mvn clean verify
 ```
+
+To run the opt-in real SQL Server + Docker biller integration suite on Windows, configure `.env` and run:
+
+```powershell
+.\scripts\test-sqlserver-docker.ps1
+```
+
+The script starts SQL Server and the three biller mock containers, creates the `paylink` database if needed,
+then runs `mvn -Pdocker-it clean verify`. See `docs/SQLSERVER_DOCKER_INTEGRATION.md` for prerequisites,
+reports, manual SQL checks and cleanup instructions.
+
+See `docs/REMAINING_WORK_MEMBERS_1_2_3.md` for the current cross-member implementation handoff and
+remaining dependencies.
 
 The repository also includes a GitHub Actions workflow that runs the build and test verification process on pushes and pull requests targeting `main`.
 

@@ -1,12 +1,33 @@
 package com.paylink.pending;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+import com.paylink.integration.AquaCoAdapter;
+import com.paylink.integration.BillerPort;
+import com.paylink.integration.UnknownPaymentRetryScheduler;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 /**
  * Section 7 of docs/testing/PayLink_Test_Cases.md (Payment outcomes with billers).
- * Test case skeletons: the scenario of each case is written as Given / When / Then comments and the
- * method is disabled until the production components exist. Remove @Disabled when you implement a case.
+ * Remaining end-to-end scenarios stay disabled until their full workflows can be tested. Selected
+ * service-level cases are implemented here with real assertions against existing production components.
  * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
  */
 class BillerOutcomesPendingTest {
@@ -74,17 +95,21 @@ class BillerOutcomesPendingTest {
     }
 
     @Test
-    @Disabled("TC-65: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-65 | BR-10, FR-13 | boundary: queries at T + 60 s, T + 300 s, T + 900 s; no 4th query (AMB-10)")
+    @DisplayName("TC-65 (unit scope) | schedules exactly three status checks at 1, 5 and 15 minutes")
     void tc65_unknownPaymentIsReQueried3() {
-        // Given A payment became Unknown at time T (funds held)
-        //   And Fake clock
-        //   And The mock biller never answers the status queries
-        // When the fake clock advances 1, 5 and 15 minutes and then further
-        // Then Exactly 3 status queries (at 60 s, 300 s, 900 s)
-        //   And no fourth
-        //   And status stays Unknown
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final ScheduledExecutorService executor = mock(ScheduledExecutorService.class);
+        final ScheduledFuture<?> future = mock(ScheduledFuture.class);
+        doReturn(future).when(executor)
+                .schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS));
+        final Clock clock = Clock.fixed(Instant.parse("2026-12-18T08:00:00Z"), ZoneOffset.UTC);
+        final UnknownPaymentRetryScheduler scheduler = new UnknownPaymentRetryScheduler(executor, null, clock);
+        final BillerPort biller = new AquaCoAdapter(URI.create("http://localhost:8082"), Duration.ofSeconds(1));
+
+        scheduler.schedule(biller, "PAY-TC-65", ignored -> { });
+
+        final ArgumentCaptor<Long> delays = ArgumentCaptor.forClass(Long.class);
+        verify(executor, times(3)).schedule(any(Runnable.class), delays.capture(), eq(TimeUnit.MILLISECONDS));
+        assertThat(delays.getAllValues()).containsExactly(60_000L, 300_000L, 900_000L);
     }
 
     @Test

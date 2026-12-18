@@ -17,6 +17,41 @@ services:
       retries: 15
       start_period: 25s
 
+  electroco-mock:
+    build:
+      context: ./mocks
+    environment:
+      BILLER_TYPE: electroco
+      PORT: 8080
+      FAULT_MODE: "${ELECTROCO_FAULT_MODE:-normal}"
+    ports:
+      - "8081:8080"
+
+  aquaco-mock:
+    build:
+      context: ./mocks
+    environment:
+      BILLER_TYPE: aquaco
+      PORT: 8080
+      FAULT_MODE: "${AQUACO_FAULT_MODE:-normal}"
+      AQUACO_LATENCY_SECONDS: "${AQUACO_LATENCY_SECONDS:-3}"
+    ports:
+      - "8082:8080"
+
+  topupnet-mock:
+    build:
+      context: ./mocks
+    environment:
+      BILLER_TYPE: topupnet
+      PORT: 8080
+      FAULT_MODE: "${TOPUPNET_FAULT_MODE:-normal}"
+      CALLBACK_TOKEN: "${TOPUPNET_CALLBACK_TOKEN:?Set TOPUPNET_CALLBACK_TOKEN in .env}"
+      TOPUP_CALLBACK_DELAY_SECONDS: "${TOPUP_CALLBACK_DELAY_SECONDS:-60}"
+      TOPUP_FINAL_STATUS: "${TOPUP_FINAL_STATUS:-success}"
+      TOPUP_STATUS: "${TOPUP_STATUS:-pending}"
+    ports:
+      - "8083:8080"
+
   app:
     build:
       context: .
@@ -29,11 +64,23 @@ services:
       DB_NAME: paylink
       DB_USERNAME: sa
       DB_PASSWORD: "${DB_SA_PASSWORD:?Set DB_SA_PASSWORD in .env}"
+      PAYLINK_BILLERS_ELECTROCO_URL: http://electroco-mock:8080
+      ELECTROCO_SIGNING_SECRET: "${ELECTROCO_SIGNING_SECRET:?Set ELECTROCO_SIGNING_SECRET in .env}"
+      PAYLINK_BILLERS_AQUACO_URL: http://aquaco-mock:8080
+      PAYLINK_BILLERS_TOPUPNET_URL: http://topupnet-mock:8080
+      TOPUPNET_CALLBACK_URL: http://app:8080/api/payments/callbacks/topupnet
+      TOPUPNET_CALLBACK_TOKEN: "${TOPUPNET_CALLBACK_TOKEN:?Set TOPUPNET_CALLBACK_TOKEN in .env}"
     ports:
       - "8080:8080"
     depends_on:
       database:
         condition: service_healthy
+      electroco-mock:
+        condition: service_started
+      aquaco-mock:
+        condition: service_started
+      topupnet-mock:
+        condition: service_started
 
 volumes:
   sqlserver_data:

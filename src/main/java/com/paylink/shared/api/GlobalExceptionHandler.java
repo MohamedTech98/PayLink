@@ -14,6 +14,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -92,6 +93,19 @@ public class GlobalExceptionHandler {
                 HttpStatus.UNPROCESSABLE_ENTITY,
                 "INSUFFICIENT_FUNDS",
                 safeMessage(ex.getMessage(), "Insufficient available balance"),
+                request.getRequestURI(),
+                List.of());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiErrorResponse> handleResponseStatus(
+            final ResponseStatusException ex,
+            final HttpServletRequest request) {
+        final HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
+        return buildResponse(
+                status,
+                status.name(),
+                safeMessage(ex.getReason(), status.getReasonPhrase()),
                 request.getRequestURI(),
                 List.of());
     }
