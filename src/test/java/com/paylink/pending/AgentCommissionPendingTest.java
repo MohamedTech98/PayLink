@@ -1,12 +1,26 @@
 package com.paylink.pending;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.paylink.fees.AgentCommissionService;
+import com.paylink.fees.AgentWalletCreditPort;
+import com.paylink.fees.CommissionCalculator;
+import com.paylink.fees.CommissionRecord;
+import com.paylink.fees.CommissionStore;
+import java.math.BigDecimal;
+import java.util.UUID;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 /**
  * Section 9 of docs/testing/PayLink_Test_Cases.md (Agent payments and commission (decision AMB-04: the customer wallet is charged)).
- * Test case skeletons: the scenario of each case is written as Given / When / Then comments and the
- * method is disabled until the production components exist. Remove @Disabled when you implement a case.
+ * Remaining end-to-end scenarios stay disabled until their full workflows can be tested. Selected
+ * service-level cases are implemented here with real assertions against existing production components.
  * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
  */
 class AgentCommissionPendingTest {
@@ -37,27 +51,41 @@ class AgentCommissionPendingTest {
     }
 
     @Test
-    @Disabled("TC-85: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-85 | BR-07, SM-7 | boundary: the moment of commission: only at Completed")
+    @DisplayName("TC-85 (unit scope) | completed-payment commission is recorded and credited only once")
     void tc85_commissionOnlyAfterCompleted() {
-        // Given An agent payment is Unknown (funds held)
-        //   And Later the biller confirms the payment
-        // When the agent payment goes Unknown and later Completed
-        // Then No commission while Unknown
-        //   And exactly one commission after Completed
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final UUID paymentId = UUID.randomUUID();
+        final UUID agentId = UUID.randomUUID();
+        final CommissionStore store = mock(CommissionStore.class);
+        final AgentWalletCreditPort walletCredit = mock(AgentWalletCreditPort.class);
+        when(store.existsForPayment(paymentId)).thenReturn(false, true);
+        final AgentCommissionService service = new AgentCommissionService(
+                new CommissionCalculator(new BigDecimal("0.40")), store, walletCredit);
+
+        // The completion handler is invoked only after the payment reaches Completed.
+        service.onPaymentCompleted(paymentId, agentId, new BigDecimal("2.50"));
+        // A duplicate completion event must not create or credit a second commission.
+        service.onPaymentCompleted(paymentId, agentId, new BigDecimal("2.50"));
+
+        final ArgumentCaptor<CommissionRecord> record = ArgumentCaptor.forClass(CommissionRecord.class);
+        verify(store).save(record.capture());
+        assertThat(record.getValue().paymentId()).isEqualTo(paymentId);
+        assertThat(record.getValue().agentId()).isEqualTo(agentId);
+        assertThat(record.getValue().commissionAmount()).isEqualByComparingTo("1.00");
+        verify(walletCredit).creditAvailable(agentId, new BigDecimal("1.00"),
+                "PAYMENT-COMMISSION-" + paymentId);
     }
 
     @Test
-    @Disabled("TC-86: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-86 | BR-07 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-86 (unit scope) | a payment without an agent creates no commission")
     void tc86_noAgentNoCommission() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And Biller is up and answers within the 10 s timeout
-        // When the customer pays without an agent
-        // Then No commission entry
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final CommissionStore store = mock(CommissionStore.class);
+        final AgentWalletCreditPort walletCredit = mock(AgentWalletCreditPort.class);
+        final AgentCommissionService service = new AgentCommissionService(
+                new CommissionCalculator(new BigDecimal("0.40")), store, walletCredit);
+
+        service.onPaymentCompleted(UUID.randomUUID(), null, new BigDecimal("2.50"));
+
+        verifyNoInteractions(store, walletCredit);
     }
 
     @Test

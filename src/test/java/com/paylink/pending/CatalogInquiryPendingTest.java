@@ -1,12 +1,46 @@
 package com.paylink.pending;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.paylink.catalog.BillerCatalogService;
+import com.paylink.catalog.BillerDefinition;
+import com.paylink.catalog.BillerServiceDefinition;
+import com.paylink.fees.FeeCalculator;
+import com.paylink.fees.FeeConfig;
+import com.paylink.integration.BillerAdapterFactory;
+import com.paylink.integration.BillerInquiryRequest;
+import com.paylink.integration.BillerInquiryResponse;
+import com.paylink.integration.BillerIntegrationException;
+import com.paylink.integration.BillerPort;
+import com.paylink.payment.BillInquiryCommand;
+import com.paylink.payment.BillInquiryResult;
+import com.paylink.payment.BillInquiryService;
+import com.paylink.payment.BillerExchangeRecord;
+import com.paylink.payment.PaymentHistoryRepository;
+import com.paylink.payment.PaymentInquiry;
+import com.paylink.payment.PaymentInquiryRepository;
+import com.paylink.payment.PaymentRequestException;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 /**
  * Section 3 of docs/testing/PayLink_Test_Cases.md (Catalog and bill inquiry).
- * Test case skeletons: the scenario of each case is written as Given / When / Then comments and the
- * method is disabled until the production components exist. Remove @Disabled when you implement a case.
+ * Remaining end-to-end scenarios stay disabled until their full workflows can be tested. Selected
+ * service-level cases are implemented here with real assertions against existing production components.
  * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
  */
 class CatalogInquiryPendingTest {
@@ -37,49 +71,91 @@ class CatalogInquiryPendingTest {
     }
 
     @Test
-    @Disabled("TC-23: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-23 | FR-6 | boundary: service bounds 5.00 and 10,000.00 equal the system minimum and maximum")
+    @DisplayName("TC-23 (catalog unit scope) | a service is stored with its configured amount bounds")
     void tc23_adminAddsAServiceWithBounds() {
-        // Given An admin is logged in
-        //   And Biller ElectroCo exists
-        // When the admin adds a service with min 5.00 and max 10,000.00
-        // Then Service appears in the catalog with those bounds
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final BillerCatalogService catalog = new BillerCatalogService();
+        final BillerDefinition updated = new BillerDefinition("ELECTROCO", "ElectroCo", "REST/JSON", true,
+                List.of(
+                        new BillerServiceDefinition("ELECTRICITY", "Electricity", "ELECTRICITY",
+                                new BigDecimal("5.00"), new BigDecimal("10000.00"), List.of("meterNumber"), true),
+                        new BillerServiceDefinition("GAS", "Gas", "GAS",
+                                new BigDecimal("5.00"), new BigDecimal("10000.00"), List.of("accountNumber"), true)));
+
+        catalog.addOrReplace(updated);
+
+        final BillerServiceDefinition gas = catalog.requireActiveService("ELECTROCO", "GAS");
+        assertThat(gas.minimumAmount()).isEqualByComparingTo("5.00");
+        assertThat(gas.maximumAmount()).isEqualByComparingTo("10000.00");
     }
 
     @Test
-    @Disabled("TC-24: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-24 | FR-8, BR-03 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-24 (inquiry unit scope) | bill amount, fee and total are returned")
     void tc24_billInquiryShowsAmountFeeAnd() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And The ElectroCo mock holds meter M1 with a bill of 350.00
-        //   And Biller is up and answers within the 10 s timeout
-        // When the customer asks for the bill of meter M1
-        // Then Response shows amount 350.00, fee 2.50, total 352.50
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final BillerPort biller = mock(BillerPort.class);
+        when(biller.inquire(any(BillerInquiryRequest.class))).thenReturn(
+                new BillerInquiryResponse("INV-1", new BigDecimal("350.00"), "EGP", "Electricity bill"));
+        final PaymentInquiryRepository inquiries = mock(PaymentInquiryRepository.class);
+        when(inquiries.save(any(PaymentInquiry.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        final BillInquiryService service = new BillInquiryService(new BillerCatalogService(),
+                new BillerAdapterFactory(Map.of("ELECTROCO", biller)), feeCalculator(), inquiries,
+                mock(PaymentHistoryRepository.class),
+                Clock.fixed(Instant.parse("2026-12-18T08:00:00Z"), ZoneOffset.UTC));
+
+        final BillInquiryResult result = service.inquire(new BillInquiryCommand(
+                UUID.randomUUID(), "ELECTROCO", "ELECTRICITY", "METER-1",
+                Map.of("meterNumber", "METER-1"), null));
+
+        assertThat(result.billAmount()).isEqualByComparingTo("350.00");
+        assertThat(result.feeAmount()).isEqualByComparingTo("2.50");
+        assertThat(result.totalAmount()).isEqualByComparingTo("352.50");
     }
 
     @Test
-    @Disabled("TC-25: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-25 | FR-8 | boundary: a service id that is not in the catalog")
+    @DisplayName("TC-25 (inquiry unit scope) | an unknown service is rejected before contacting a biller")
     void tc25_inquiryForAServiceThatDoes() {
-        // Given Customer is Verified and logged in (valid token)
-        // When the customer requests an inquiry for a service id that does not exist
-        // Then Rejected
-        //   And no payment created
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final BillerAdapterFactory adapters = mock(BillerAdapterFactory.class);
+        final FeeCalculator fees = new FeeCalculator(new FeeConfig(
+                new BigDecimal("2.50"), new BigDecimal("0.015"), new BigDecimal("1.00"),
+                new BigDecimal("200.00"), new BigDecimal("2.00"), new BigDecimal("4.00"), null));
+        final BillInquiryService service = new BillInquiryService(
+                new BillerCatalogService(), adapters, fees, mock(PaymentInquiryRepository.class),
+                mock(PaymentHistoryRepository.class),
+                Clock.fixed(Instant.parse("2026-12-18T08:00:00Z"), ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.inquire(new BillInquiryCommand(
+                UUID.randomUUID(), "ELECTROCO", "UNKNOWN_SERVICE", "METER-1",
+                Map.of("meterNumber", "METER-1"), null)))
+                .isInstanceOfSatisfying(PaymentRequestException.class,
+                        exception -> assertThat(exception.code()).isEqualTo("BILLER_DISABLED"));
+        verify(adapters, never()).getAdapter(anyString());
     }
 
     @Test
-    @Disabled("TC-26: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-26 | FR-8 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-26 (inquiry unit scope) | a confirmed biller refusal is mapped and not persisted")
     void tc26_billerErrorOnInquiry() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And The ElectroCo mock is set to return an error on inquiry
-        // When the customer asks for a bill and the biller returns an error
-        // Then Inquiry fails with a clear reason
-        //   And no payment, no hold
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        final BillerPort biller = mock(BillerPort.class);
+        when(biller.inquire(any(BillerInquiryRequest.class))).thenThrow(
+                new BillerIntegrationException(BillerIntegrationException.FailureType.CONFIRMED_REJECTION,
+                        "404", "Bill not found"));
+        final PaymentInquiryRepository inquiries = mock(PaymentInquiryRepository.class);
+        final PaymentHistoryRepository history = mock(PaymentHistoryRepository.class);
+        final BillInquiryService service = new BillInquiryService(new BillerCatalogService(),
+                new BillerAdapterFactory(Map.of("ELECTROCO", biller)), feeCalculator(), inquiries, history,
+                Clock.fixed(Instant.parse("2026-12-18T08:00:00Z"), ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.inquire(new BillInquiryCommand(
+                UUID.randomUUID(), "ELECTROCO", "ELECTRICITY", "METER-1",
+                Map.of("meterNumber", "METER-1"), null)))
+                .isInstanceOfSatisfying(PaymentRequestException.class,
+                        exception -> assertThat(exception.code()).isEqualTo("BILL_NOT_FOUND"));
+        verify(inquiries, never()).save(any(PaymentInquiry.class));
+        verify(history, never()).recordBillerExchange(any(BillerExchangeRecord.class));
+    }
+
+    private static FeeCalculator feeCalculator() {
+        return new FeeCalculator(new FeeConfig(
+                new BigDecimal("2.50"), new BigDecimal("0.015"), new BigDecimal("1.00"),
+                new BigDecimal("200.00"), new BigDecimal("2.00"), new BigDecimal("4.00"), null));
     }
 
 }

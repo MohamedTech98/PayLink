@@ -1,0 +1,30 @@
+# Optional integration overlay. It creates the application database before Flyway runs.
+# Keep compose.yaml unchanged so the shared base Compose file remains Member 1's source.
+services:
+  database-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: paylink-database-init
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${DB_SA_PASSWORD:?Set DB_SA_PASSWORD in .env}"
+    # Use a mounted script file. A folded YAML command scalar was split into argv by
+    # Compose, causing bash -c to execute only "set" and exit successfully.
+    entrypoint: ["/bin/bash", "/docker-entrypoint-init.sh"]
+    volumes:
+      - ./scripts/sqlserver-init.sh:/docker-entrypoint-init.sh:ro
+    restart: "no"
+
+  # Slow the mock callback down during Maven integration tests. The IT explicitly invokes
+  # the callback service after validating the ACCEPTED state and persisted row.
+  topupnet-mock:
+    environment:
+      TOPUP_CALLBACK_DELAY_SECONDS: "600"
+
+  app:
+    depends_on:
+      database-init:
+        condition: service_completed_successfully
