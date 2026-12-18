@@ -40,6 +40,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -142,8 +143,9 @@ class PayLinkSqlServerPaymentIT {
         disabledPromotions.forEach(promotionId -> jdbc.update(
                 "UPDATE paylink.promotions SET status = 'INACTIVE' WHERE promotion_id = ?", promotionId));
         final String suffix = UUID.randomUUID().toString().replace("-", "");
+        final String phone = String.format("010%08d", ThreadLocalRandom.current().nextInt(100_000_000));
         customer = accounts.registerCustomer("SQL Server Integration Customer",
-                "01" + suffix.substring(0, 9), null, "integration-test-password-hash");
+                phone, null, "integration-test-password-hash");
         wallets.topUp(customer.getUserId(), new BigDecimal("1000.00"), "SIMULATED_CARD",
                 "IT-TOPUP-" + suffix, null);
     }

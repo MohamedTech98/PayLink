@@ -32,6 +32,7 @@ public final class UnknownPaymentRetryScheduler {
     private final Clock clock;
     private final Supplier<List<Duration>> elapsedTimesSupplier;
     private final Set<String> activePayments = ConcurrentHashMap.newKeySet();
+    private final String instanceId = java.util.UUID.randomUUID().toString();
 
     /** Constructor retained for focused unit tests without a database. */
     public UnknownPaymentRetryScheduler(final ScheduledExecutorService executor) {
@@ -172,7 +173,7 @@ public final class UnknownPaymentRetryScheduler {
                         });
                 final ScheduledFuture<?> future = executor.schedule(() -> {
                     try {
-                        if (!resolved.get()) {
+                        if (!resolved.get() && claimTask(paymentReference, task.attemptNumber())) {
                             command.run();
                         }
                     } finally {
@@ -188,6 +189,26 @@ public final class UnknownPaymentRetryScheduler {
             scheduled.forEach(future -> future.cancel(false));
             throw exception;
         }
+    }
+
+    private boolean claimTask(final String paymentReference, final int attemptNumber) {
+        if (jdbc == null) {
+            return true;
+        }
+        final java.time.Instant now = clock.instant();
+        final java.time.Instant leaseUntil = now.plusSeconds(60);
+        final int claimed = jdbc.update("""
+                UPDATE t
+                SET claimed_by = ?, claimed_until = ?, updated_at = ?
+                FROM paylink.requery_tasks t
+                JOIN paylink.payments p ON p.payment_id = t.payment_id
+                WHERE p.payment_reference = ?
+                  AND t.attempt_number = ?
+                  AND t.status = 'SCHEDULED'
+                  AND (t.claimed_until IS NULL OR t.claimed_until < ? OR t.claimed_by = ?)
+                """, instanceId, Timestamp.from(leaseUntil), Timestamp.from(now),
+                paymentReference, attemptNumber, Timestamp.from(now), instanceId);
+        return claimed == 1;
     }
 
     private void updateTaskStatus(final String paymentReference, final int attemptNumber, final String status) {

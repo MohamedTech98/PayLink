@@ -17,6 +17,37 @@ services:
       retries: 15
       start_period: 25s
 
+  database-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: paylink-database-init
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${DB_SA_PASSWORD:?Set DB_SA_PASSWORD in .env}"
+    entrypoint: ["/bin/bash", "/docker-entrypoint-init.sh"]
+    volumes:
+      - ./scripts/sqlserver-init.sh:/docker-entrypoint-init.sh:ro
+    restart: "no"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: paylink-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:-paylink}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:-paylink_local_rabbit}"
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
   electroco-mock:
     build:
       context: ./mocks
@@ -64,6 +95,11 @@ services:
       DB_NAME: paylink
       DB_USERNAME: sa
       DB_PASSWORD: "${DB_SA_PASSWORD:?Set DB_SA_PASSWORD in .env}"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: "${RABBITMQ_USER:-paylink}"
+      SPRING_RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:-paylink_local_rabbit}"
+      PAYLINK_JWT_SECRET: "${JWT_SECRET:-paylink-local-dev-jwt-secret-key-at-least-32-bytes-long}"
       PAYLINK_BILLERS_ELECTROCO_URL: http://electroco-mock:8080
       ELECTROCO_SIGNING_SECRET: "${ELECTROCO_SIGNING_SECRET:?Set ELECTROCO_SIGNING_SECRET in .env}"
       PAYLINK_BILLERS_AQUACO_URL: http://aquaco-mock:8080
@@ -74,6 +110,10 @@ services:
       - "8080:8080"
     depends_on:
       database:
+        condition: service_healthy
+      database-init:
+        condition: service_completed_successfully
+      rabbitmq:
         condition: service_healthy
       electroco-mock:
         condition: service_started

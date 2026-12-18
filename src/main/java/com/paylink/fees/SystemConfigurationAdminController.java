@@ -36,7 +36,12 @@ public class SystemConfigurationAdminController {
             Map.entry("biller.timeout_seconds", "10"),
             Map.entry("topupnet.callback_wait_minutes", "30"),
             Map.entry("idempotency.retention_hours", "24"),
-            Map.entry("requery.delays_minutes", "1,5,15"));
+            Map.entry("requery.delays_minutes", "1,5,15"),
+            Map.entry("auth.token_ttl_minutes", "60"),
+            Map.entry("notification.max_retries", "3"),
+            Map.entry("notification.retry_delay_seconds", "1"),
+            Map.entry("notification.channels.PAYMENT_COMPLETED", "SMS,PUSH"),
+            Map.entry("notification.channels.PAYMENT_FAILED", "SMS,PUSH"));
     private static final Set<String> EDITABLE_KEYS = DEFAULTS.keySet();
 
     private final SystemConfigService config;
@@ -50,6 +55,14 @@ public class SystemConfigurationAdminController {
         this.config = config;
         this.audit = audit;
         this.request = request;
+    }
+
+    @GetMapping
+    public java.util.List<ConfigValue> listAll() {
+        requireAdmin();
+        return EDITABLE_KEYS.stream().sorted()
+                .map(key -> new ConfigValue(key, config.getString(key, DEFAULTS.get(key))))
+                .toList();
     }
 
     @GetMapping("/{key}")
@@ -118,6 +131,11 @@ public class SystemConfigurationAdminController {
                 case "topupnet.callback_wait_minutes" -> requireInteger(rawValue, 1, 1440, key);
                 case "idempotency.retention_hours" -> requireInteger(rawValue, 1, 168, key);
                 case "requery.delays_minutes" -> validateRequeryDelays(rawValue);
+                case "auth.token_ttl_minutes" -> requireInteger(rawValue, 1, 1440, key);
+                case "notification.max_retries" -> requireInteger(rawValue, 0, 10, key);
+                case "notification.retry_delay_seconds" -> requireInteger(rawValue, 0, 300, key);
+                case "notification.channels.PAYMENT_COMPLETED",
+                        "notification.channels.PAYMENT_FAILED" -> validateChannels(rawValue);
                 default -> throw new IllegalArgumentException("Configuration key is not editable");
             }
         } catch (NumberFormatException exception) {
@@ -158,6 +176,16 @@ public class SystemConfigurationAdminController {
                         "requery.delays_minutes must contain three ascending values from 1 to 1440");
             }
             previous = current;
+        }
+    }
+
+    private static void validateChannels(final String rawValue) {
+        final String[] parts = rawValue.split(",", -1);
+        for (final String part : parts) {
+            final String ch = part.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!Set.of("SMS", "PUSH", "EMAIL").contains(ch)) {
+                throw new IllegalArgumentException("Notification channels must be a subset of SMS,PUSH,EMAIL");
+            }
         }
     }
 

@@ -1,5 +1,7 @@
 package com.paylink.payment;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -7,7 +9,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-/** Payment API error mapping; can be merged into Member 1's global error handler later. */
+/** Payment API error mapping; takes precedence over the global fallback handler. */
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {PaymentController.class, TopUpNetCallbackController.class})
 public class PaymentApiExceptionHandler {
     @ExceptionHandler(PaymentRequestException.class)

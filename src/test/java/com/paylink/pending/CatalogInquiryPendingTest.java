@@ -8,6 +8,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.paylink.catalog.BillerCatalogService;
 import com.paylink.catalog.BillerDefinition;
@@ -34,40 +38,65 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
 /**
  * Section 3 of docs/testing/PayLink_Test_Cases.md (Catalog and bill inquiry).
- * Remaining end-to-end scenarios stay disabled until their full workflows can be tested. Selected
- * service-level cases are implemented here with real assertions against existing production components.
- * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
  */
 class CatalogInquiryPendingTest {
+
     @Test
-    @Disabled("TC-21: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-21 | FR-7 | boundary: none (normal valid input, no edge)")
-    void tc21_listBillersWithTheirInputFields() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And ElectroCo, AquaCo and TopUpNet are active
-        // When the customer lists the billers
-        // Then Each biller shows its services and required input fields (ElectroCo: meter number)
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-21 | FR-7 | list active billers with their services and required input fields")
+    void tc21_listBillersWithTheirInputFields() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final MockMvc mvc = h.mockMvc();
+
+            mvc.perform(get("/api/catalog/billers"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.code=='ELECTROCO')].services[0].requiredInputFields[0]")
+                            .value("meterNumber"))
+                    .andExpect(jsonPath("$[?(@.code=='AQUACO')].services[0].requiredInputFields[0]")
+                            .value("accountNumber"))
+                    .andExpect(jsonPath("$[?(@.code=='TOPUPNET')].services[0].requiredInputFields[0]")
+                            .value("mobileNumber"));
+        }
     }
 
     @Test
-    @Disabled("TC-22: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-22 | FR-6 | boundary: state change active -> disabled")
-    void tc22_aDisabledBillerCannotBePaid() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And An admin is logged in
-        //   And ElectroCo is active
-        // When the admin disables ElectroCo, then the customer lists the billers and tries to pay ElectroCo
-        // Then Biller not listed
-        //   And payment rejected
-        //   And no hold
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-22 | FR-6 | disabled biller is hidden from active listing and payments to it are rejected")
+    void tc22_aDisabledBillerCannotBePaid() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final String token = h.tokenFor(customer);
+            final MockMvc mvc = h.mockMvc();
+
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-1",
+                    Map.of("meterNumber", "MTR-1"), null));
+
+            h.catalogService.setBillerActive("ELECTROCO", false);
+
+            mvc.perform(get("/api/catalog/billers"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.code=='ELECTROCO')]").isEmpty());
+
+            mvc.perform(post("/api/payments")
+                            .header("Authorization", "Bearer " + token)
+                            .header("Idempotency-Key", "idem-disabled-1")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"inquiry_id\":\"" + quote.inquiryId()
+                                    + "\",\"expected_total\":" + quote.totalAmount() + "}"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("BILLER_DISABLED"));
+
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("1000.00");
+        }
     }
 
     @Test
@@ -157,5 +186,4 @@ class CatalogInquiryPendingTest {
                 new BigDecimal("2.50"), new BigDecimal("0.015"), new BigDecimal("1.00"),
                 new BigDecimal("200.00"), new BigDecimal("2.00"), new BigDecimal("4.00"), null));
     }
-
 }

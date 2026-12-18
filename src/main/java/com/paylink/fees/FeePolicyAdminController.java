@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -35,6 +36,54 @@ public class FeePolicyAdminController {
         this.jdbc = jdbc;
         this.audit = audit;
         this.request = request;
+    }
+
+    @GetMapping("/policies")
+    @Transactional(readOnly = true)
+    public List<FeePolicyView> listPolicies() {
+        requireAdmin();
+        final List<PolicyRowWithName> policies = jdbc.query("""
+                SELECT fee_policy_id, policy_name, fee_type, fixed_amount,
+                       percentage_rate, minimum_fee, maximum_fee
+                FROM paylink.fee_policies
+                ORDER BY policy_name
+                """, (rs, rowNum) -> new PolicyRowWithName(
+                rs.getObject("fee_policy_id", UUID.class), rs.getString("policy_name"),
+                rs.getString("fee_type"), rs.getBigDecimal("fixed_amount"),
+                rs.getBigDecimal("percentage_rate"), rs.getBigDecimal("minimum_fee"),
+                rs.getBigDecimal("maximum_fee")));
+        return policies.stream().map(policy -> {
+            final List<FeeTierUpdate> tiers = jdbc.query("""
+                    SELECT lower_amount, upper_amount, fee_amount
+                    FROM paylink.fee_policy_tiers
+                    WHERE fee_policy_id = ?
+                    ORDER BY lower_amount ASC
+                    """, (rs, rowNum) -> new FeeTierUpdate(
+                    rs.getBigDecimal("lower_amount"), rs.getBigDecimal("upper_amount"),
+                    rs.getBigDecimal("fee_amount")), policy.id());
+            return new FeePolicyView(policy.name(), policy.type(), policy.fixed(),
+                    policy.percentage(), policy.minimum(), policy.maximum(), tiers);
+        }).toList();
+    }
+
+    @GetMapping("/promotions")
+    @Transactional(readOnly = true)
+    public List<PromotionView> listPromotions() {
+        requireAdmin();
+        return jdbc.query("""
+                SELECT p.promotion_id, p.promotion_code, b.biller_code, p.promotion_name,
+                       p.start_at, p.end_at, p.status
+                FROM paylink.promotions p
+                JOIN paylink.billers b ON b.biller_id = p.biller_id
+                ORDER BY p.start_at DESC
+                """, (rs, rowNum) -> new PromotionView(
+                rs.getObject("promotion_id", UUID.class),
+                rs.getString("promotion_code"),
+                rs.getString("biller_code"),
+                rs.getString("promotion_name"),
+                rs.getTimestamp("start_at").toLocalDateTime().toLocalDate(),
+                rs.getTimestamp("end_at").toLocalDateTime().toLocalDate(),
+                "ACTIVE".equalsIgnoreCase(rs.getString("status"))));
     }
 
     @PutMapping("/policies/{policyName}")
@@ -317,5 +366,9 @@ public class FeePolicyAdminController {
 
     private record PolicyRow(UUID id, String type, BigDecimal fixed, BigDecimal percentage,
                              BigDecimal minimum, BigDecimal maximum) {
+    }
+
+    private record PolicyRowWithName(UUID id, String name, String type, BigDecimal fixed, BigDecimal percentage,
+                                     BigDecimal minimum, BigDecimal maximum) {
     }
 }

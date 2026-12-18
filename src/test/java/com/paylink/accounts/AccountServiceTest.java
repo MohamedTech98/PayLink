@@ -69,6 +69,21 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("FR-1: non-Egyptian mobile formats are rejected (must be 11 digits starting with 01)")
+    void invalidPhoneFormatThrowsIllegalArgument() {
+        assertThatThrownBy(() -> accountService.registerCustomer(
+                "Alice", "02012345678", null, "Password@1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("11 digits starting with 01");
+        assertThatThrownBy(() -> accountService.registerCustomer(
+                "Alice", "01012345", null, "Password@1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> accountService.registerCustomer(
+                "Alice", "01012345abc", null, "Password@1"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("FR-2: upgradeVerification upgrades BASIC to VERIFIED and records admin audit")
     void upgradeVerificationRecordsAudit() {
         final UUID userId = UUID.randomUUID();

@@ -23,7 +23,7 @@ The platform enables customers to pay electricity, water, mobile, and internet b
 
 PayLink also supports agent-assisted payments, service fees, commissions, and reconciliation with billers.
 
-> **Project status:** Core account/wallet, payment-processing, biller-adapter, catalog, fee and commission code is present. Full production readiness is still in progress: JWT authentication, transactional after-commit RabbitMQ events, durable multi-instance scheduling, notifications and reconciliation remain cross-team work. The opt-in SQL Server/Docker suite validates the integrated Member 1/2/3 payment flows.
+> **Project status:** **Complete Phase 2 system.** All 8 modules (Accounts & Wallet with JWT/BCrypt RBAC, Biller Catalog, Payment Processing & Idempotency, Biller Integration v2, Fees & Commissions, Fraud Checks, RabbitMQ-backed Notifications with DLQ retries, and Nightly Reconciliation + Refunds + Daily Totals) plus a multi-role Web Portal GUI are implemented and verified.
 
 ## Key Capabilities
 
@@ -126,7 +126,35 @@ PayLink is designed with the following rules in mind:
 - **Safe Refunds:** Funds should only be released when the payment outcome is known.
 - **Extensibility:** New billers should be added without modifying unrelated business modules.
 
-## Getting Started
+## Quick Start (Run Everything in Two Commands)
+
+Prerequisites: Docker Desktop (with Docker Compose v2).
+
+1. Configure local environment secrets from the template:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start SQL Server, RabbitMQ, Mock Billers, Backend API, and Web GUI:
+   ```bash
+   docker compose up --build -d
+   ```
+
+Once running, open:
+- **PayLink Web Portal (GUI):** http://localhost:8080
+- **OpenAPI / Swagger UI:** http://localhost:8080/swagger-ui/index.html
+- **RabbitMQ Management Console:** http://localhost:15672 (user/pass in `.env`, default `paylink` / `paylink_local_rabbit`)
+- **Health Check:** http://localhost:8080/actuator/health
+
+### Seeded Demo Accounts (Password: `PayLink@2026`)
+| Role | Phone | Notes |
+|---|---|---|
+| Verified Customer | `01012345678` | Sara Hassan — 2,500.00 EGP seeded balance (30,000 EGP daily limit) |
+| Basic Customer | `01098765432` | Omar Basic — 1,000.00 EGP seeded balance (5,000 EGP daily limit) |
+| Agent | `01000000003` | Karim Agent Shop — earns 40% fee commission on assisted payments |
+| Support Employee | `01000000002` | Nadia Support — payment timeline search, block/unblock, refunds, reconciliation |
+| Administrator | `01000000001` | PayLink Admin — daily totals, catalog, fees/promotions, live config, audit logs, outage lab |
+
+## Getting Started (Detailed)
 
 ### Prerequisites
 

@@ -1,82 +1,138 @@
 package com.paylink.pending;
 
-import org.junit.jupiter.api.Disabled;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.paylink.notifications.NotificationChannel;
+import com.paylink.notifications.NotificationStatus;
+import com.paylink.payment.BillInquiryCommand;
+import com.paylink.payment.BillInquiryResult;
+import com.paylink.payment.PayBillCommand;
+import com.paylink.payment.PaymentResult;
+import com.paylink.payment.PaymentStatus;
+import java.math.BigDecimal;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
 /**
- * Section 10 of docs/testing/PayLink_Test_Cases.md (Notifications (decision C-4: first attempt plus 3 retries)).
- * Test case skeletons: the scenario of each case is written as Given / When / Then comments and the
- * method is disabled until the production components exist. Remove @Disabled when you implement a case.
- * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
+ * Section 10 of docs/testing/PayLink_Test_Cases.md (Notifications and retry DLQ behavior).
  */
 class NotificationsPendingTest {
+
     @Test
-    @Disabled("TC-88: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-88 | FR-22 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-88 | FR-22 | SMS and push notifications are sent when payment completes")
     void tc88_notificationsOnCompletion() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And Biller is up and answers within the 10 s timeout
-        //   And SMS and push providers are up
-        // When a payment completes
-        // Then SMS and push queued for the customer
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-88",
+                    Map.of("meterNumber", "MTR-88"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc88-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.COMPLETED);
+            final var list = h.notificationService.listForUser(customer.getUserId());
+            assertThat(list).hasSize(2);
+            assertThat(list).allSatisfy(n -> {
+                assertThat(n.status()).isEqualTo(NotificationStatus.SENT.name());
+                assertThat(n.message()).contains(result.paymentReference(), "ELECTROCO", "350.00");
+            });
+        }
     }
 
     @Test
-    @Disabled("TC-89: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-89 | FR-22, HC-3 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-89 | FR-22, HC-3 | SMS and push notifications with failure reason are sent on failure")
     void tc89_notificationOnFailure() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And The AquaCo mock refuses the payment (error code E)
-        //   And SMS provider is up
-        // When a payment fails
-        // Then SMS with the failure reason
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            h.aquaMode.set("reject");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "AQUACO", "WATER", "WTR-89",
+                    Map.of("accountNumber", "WTR-89"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc89-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.REFUNDED);
+            final var list = h.notificationService.listForUser(customer.getUserId());
+            assertThat(list).anySatisfy(n -> {
+                assertThat(n.channel()).isEqualTo("SMS");
+                assertThat(n.status()).isEqualTo("SENT");
+                assertThat(n.message()).contains("AMOUNT_ABOVE_BILL");
+            });
+        }
     }
 
     @Test
-    @Disabled("TC-90: needs the docker compose stack: application, database, mock billers (Phase 2)")
-    @DisplayName("TC-90 | HC-5, FR-23, BR-11 | boundary: 3 retries after the first attempt (4 attempts in total, C-4)")
+    @DisplayName("TC-90 | HC-5, FR-23, BR-11 | SMS outage leaves payment Completed, retries 3 times, marks UNDELIVERED")
     void tc90_smsProviderDownAtCompletion() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And Biller is up and answers within the 10 s timeout
-        //   And The SMS provider mock fails on every call
-        // When a payment completes while the SMS provider is down
-        // Then Payment stays Completed
-        //   And SMS retried 3 times
-        //   And notification marked Undelivered
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            h.notificationProvider.setChannelDown(NotificationChannel.SMS, true);
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-90",
+                    Map.of("meterNumber", "MTR-90"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc90-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.COMPLETED);
+            final var sms = h.notificationService.listForUser(customer.getUserId()).stream()
+                    .filter(n -> "SMS".equals(n.channel())).findFirst().orElseThrow();
+            assertThat(sms.status()).isEqualTo(NotificationStatus.UNDELIVERED.name());
+            assertThat(sms.retryCount()).isEqualTo(3);
+            assertThat(sms.attempts()).hasSize(4);
+
+            final var push = h.notificationService.listForUser(customer.getUserId()).stream()
+                    .filter(n -> "PUSH".equals(n.channel())).findFirst().orElseThrow();
+            assertThat(push.status()).isEqualTo(NotificationStatus.SENT.name());
+        }
     }
 
     @Test
-    @Disabled("TC-91: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-91 | FR-23, BR-11 | boundary: success on the 3rd attempt, before the retry limit")
+    @DisplayName("TC-91 | FR-23, BR-11 | SMS failing twice and succeeding on 3rd attempt marks SENT with retryCount=2")
     void tc91_smsSucceedsOnTheThirdAttempt() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And Biller is up and answers within the 10 s timeout
-        //   And The SMS provider mock fails twice and then succeeds
-        // When a payment completes and the SMS needs three attempts
-        // Then Notification Sent
-        //   And retry_count 2
-        //   And no further calls
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            h.notificationProvider.failNextAttempts(NotificationChannel.SMS, 2);
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-91",
+                    Map.of("meterNumber", "MTR-91"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc91-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.COMPLETED);
+            final var sms = h.notificationService.listForUser(customer.getUserId()).stream()
+                    .filter(n -> "SMS".equals(n.channel())).findFirst().orElseThrow();
+            assertThat(sms.status()).isEqualTo(NotificationStatus.SENT.name());
+            assertThat(sms.retryCount()).isEqualTo(2);
+            assertThat(sms.attempts()).hasSize(3);
+        }
     }
 
     @Test
-    @Disabled("TC-92: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-92 | C-3 | boundary: rejected is not Completed or Failed (C-3)")
+    @DisplayName("TC-92 | C-3 | Rejected payment creates zero SMS/push notifications; reason is in immediate response")
     void tc92_noSmsForARejectedPayment() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And A payment of 4.99 will be rejected
-        // When a payment is Rejected
-        // Then No SMS
-        //   And the reason is in the immediate response
-        // TODO: Arrange (Given), Act (When), Assert (Then)
-    }
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            h.catalogService.addOrReplace(new com.paylink.catalog.BillerDefinition(
+                    "TOPUPNET", "TopUpNet", "REST/JSON async", true,
+                    java.util.List.of(new com.paylink.catalog.BillerServiceDefinition(
+                            "MOBILE", "Mobile Top-up", "MOBILE",
+                            new BigDecimal("1.00"), new BigDecimal("5000.00"),
+                            java.util.List.of("mobileNumber"), true))));
 
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "TOPUPNET", "MOBILE", "01012345678",
+                    Map.of("mobileNumber", "01012345678"), new BigDecimal("4.99")));
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc92-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.REJECTED);
+            assertThat(result.failureReason()).isEqualTo("AMOUNT_BELOW_MINIMUM");
+            assertThat(h.notificationService.listForUser(customer.getUserId())).isEmpty();
+        }
+    }
 }
