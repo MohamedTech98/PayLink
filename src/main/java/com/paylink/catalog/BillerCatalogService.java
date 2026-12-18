@@ -66,6 +66,20 @@ public class BillerCatalogService {
     }
 
     @Transactional(readOnly = true)
+    public List<BillerDefinition> listAllBillers() {
+        if (jdbc != null) {
+            final List<BillerRow> rows = jdbc.query("""
+                    SELECT biller_id, biller_code, biller_name, integration_protocol, status
+                    FROM paylink.billers
+                    ORDER BY biller_code
+                    """, this::mapBillerRow);
+            return rows.stream().map(row -> toDefinition(row, false)).toList();
+        }
+        return inMemoryBillers.values().stream()
+                .sorted(Comparator.comparing(BillerDefinition::code)).toList();
+    }
+
+    @Transactional(readOnly = true)
     public Optional<BillerDefinition> find(final String code) {
         if (jdbc != null) {
             final List<BillerRow> rows = jdbc.query("""

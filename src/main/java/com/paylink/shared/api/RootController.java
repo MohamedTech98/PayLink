@@ -7,12 +7,12 @@ import java.util.Map;
 
 @RestController
 public class RootController {
-    @GetMapping("/")
-    public Map<String, String> root() {
+    @GetMapping("/api/info")
+    public Map<String, String> info() {
         return Map.of(
                 "application", "PayLink",
                 "status", "running",
-                "message", "PayLink backend foundation is ready"
+                "message", "PayLink digital wallet and bill-payment platform is ready"
         );
     }
 }

@@ -90,10 +90,10 @@ function Wait-ForTcpPort {
     throw "Timed out waiting for ${HostName}:$Port. Check Docker Desktop and container logs."
 }
 
-# Start SQL Server and mock billers.
-Write-Host "Starting SQL Server, database initialization and the three biller mocks..." -ForegroundColor Cyan
+# Start SQL Server, RabbitMQ and mock billers.
+Write-Host "Starting SQL Server, database initialization, RabbitMQ and the three biller mocks..." -ForegroundColor Cyan
 
-docker compose @composeFiles up -d database database-init electroco-mock aquaco-mock topupnet-mock
+docker compose @composeFiles up -d database database-init rabbitmq electroco-mock aquaco-mock topupnet-mock
 
 if ($LASTEXITCODE -ne 0) {
     throw "Docker Compose failed to start the integration dependencies."
@@ -177,6 +177,7 @@ Write-Host "PayLink database connection verified successfully." -ForegroundColor
 Write-Host "Waiting for SQL Server and mock biller ports..." -ForegroundColor Cyan
 
 Wait-ForTcpPort -HostName "localhost" -Port 1433
+Wait-ForTcpPort -HostName "localhost" -Port 5672
 Wait-ForTcpPort -HostName "localhost" -Port 8081
 Wait-ForTcpPort -HostName "localhost" -Port 8082
 Wait-ForTcpPort -HostName "localhost" -Port 8083
