@@ -25,11 +25,27 @@ jobs:
           java-version: "21"
           cache: maven
 
+      - name: Configure Maven Central Mirror (Avoid GitHub Actions 429)
+        run: |
+          mkdir -p ~/.m2
+          cat <<'EOF' > ~/.m2/settings.xml
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <name>Google Maven Central Mirror</name>
+                <mirrorOf>central</mirrorOf>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
       - name: Lint - Checkstyle
-        run: mvn --batch-mode checkstyle:check
+        run: mvn --batch-mode --no-transfer-progress checkstyle:check
 
       - name: Build, Run All Tests & Enforce 70% Domain Coverage
-        run: mvn --batch-mode --no-transfer-progress clean verify
+        run: mvn --batch-mode --no-transfer-progress -Dmaven.artifact.threads=3 clean verify
 
       - name: Report Domain Logic Coverage (%)
         run: |
@@ -59,7 +75,7 @@ jobs:
 
       - name: Build Docker Images (App & Mock Billers)
         run: |
-          docker build -t paylink-app:${{ github.sha }} .
+          docker build --build-arg MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2 -t paylink-app:${{ github.sha }} .
           docker build -t paylink-mocks:${{ github.sha }} ./mocks
 
   deploy-local:
