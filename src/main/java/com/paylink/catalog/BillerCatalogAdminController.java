@@ -5,6 +5,7 @@ import java.security.Principal;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -30,6 +31,13 @@ public class BillerCatalogAdminController {
         this.catalog = catalog;
         this.audit = audit;
         this.request = request;
+    }
+
+    /** Lists all billers including disabled ones for administration. */
+    @GetMapping
+    public java.util.List<BillerDefinition> listAllBillers() {
+        requireAdmin();
+        return catalog.listAllBillers();
     }
 
     /** Adds or replaces a biller and its services (PUT is idempotent). */

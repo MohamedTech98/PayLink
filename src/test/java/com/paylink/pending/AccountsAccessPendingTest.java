@@ -1,95 +1,195 @@
 package com.paylink.pending;
 
-import org.junit.jupiter.api.Disabled;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.paylink.accounts.VerificationLevel;
+import com.paylink.fraud.FraudCheckContext;
+import com.paylink.fraud.FraudCheckResult;
+import com.paylink.fraud.LimitPolicy;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
 /**
- * Section 1 of docs/testing/PayLink_Test_Cases.md (Accounts and access (decision AMB-03: phone and password, token, four roles)).
- * Test case skeletons: the scenario of each case is written as Given / When / Then comments and the
- * method is disabled until the production components exist. Remove @Disabled when you implement a case.
- * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
+ * Section 1 of docs/testing/PayLink_Test_Cases.md (Accounts and access: registration, login, JWT, RBAC).
  */
 class AccountsAccessPendingTest {
+
     @Test
-    @Disabled("TC-01: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-01 | FR-1, AMB-03 | boundary: none (normal valid input, no edge)")
-    void tc01_registerANewCustomer() {
-        // Given No account exists for phone 01012345678
-        //   And The password follows the password rule (AMB-03)
-        // When the visitor registers with phone 01012345678 and a valid password
-        // Then Account created
-        //   And role Customer
-        //   And verification level Basic
-        //   And one wallet with available 0.00 and held 0.00
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-01 | FR-1, AMB-03 | register a new customer with BASIC role and 0.00 wallet")
+    void tc01_registerANewCustomer() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final MockMvc mvc = h.mockMvc();
+
+            final String body = """
+                    {"fullName":"Sara Ali","phone":"01012345678","email":"sara@paylink.local","password":"Password@1"}
+                    """;
+            final String resp = mvc.perform(post("/api/v1/auth/register")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andExpect(jsonPath("$.user.role").value("CUSTOMER"))
+                    .andExpect(jsonPath("$.user.verificationLevel").value("BASIC"))
+                    .andReturn().getResponse().getContentAsString();
+
+            final var node = h.objectMapper.readTree(resp);
+            final String token = node.get("token").asText();
+            final String userId = node.get("user").get("userId").asText();
+
+            mvc.perform(get("/api/v1/wallets/" + userId)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.availableBalance").value(0))
+                    .andExpect(jsonPath("$.heldBalance").value(0));
+        }
     }
 
     @Test
-    @Disabled("TC-02: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-02 | FR-1 | boundary: uniqueness edge: the second registration of the same phone")
-    void tc02_registerTwiceWithTheSamePhone() {
-        // Given An account already exists for phone 01012345678
-        // When the visitor registers again with phone 01012345678
-        // Then Rejected
-        //   And still exactly one account for that phone
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-02 | FR-1 | second registration with same phone is rejected and preserves single account")
+    void tc02_registerTwiceWithTheSamePhone() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final MockMvc mvc = h.mockMvc();
+            final String body = """
+                    {"fullName":"Sara Ali","phone":"01012345678","password":"Password@1"}
+                    """;
+            mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isCreated());
+
+            mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errorCode").value("DUPLICATE_ACCOUNT"));
+
+            assertThat(h.users.values().stream()
+                    .filter(u -> "01012345678".equals(u.getPhone())).count()).isEqualTo(1);
+        }
     }
 
     @Test
-    @Disabled("TC-03: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-03 | AMB-03 | boundary: none (normal valid input, no edge)")
-    void tc03_loginWithTheCorrectPassword() {
-        // Given A customer account exists (phone 01012345678, password P)
-        // When the customer logs in with the correct password and calls a protected endpoint with the token
-        // Then Token returned
-        //   And token accepted on a protected endpoint
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("FR-1 | registration rejects phones not matching 11 numeric digits starting with 01")
+    void registerRejectsInvalidPhoneFormat() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final MockMvc mvc = h.mockMvc();
+            for (final String badPhone : java.util.List.of("02012345678", "01012345", "010123456789", "0101234abcd")) {
+                final String body = "{\"fullName\":\"Bad Phone\",\"phone\":\"" + badPhone
+                        + "\",\"password\":\"Password@1\"}";
+                mvc.perform(post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"));
+            }
+        }
     }
 
     @Test
-    @Disabled("TC-04: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-04 | AMB-03 | boundary: password differs from the stored one (even by one character)")
-    void tc04_loginWithAWrongPassword() {
-        // Given A customer account exists (phone 01012345678, password P)
-        // When the customer logs in with a wrong password
-        // Then Rejected
-        //   And no token issued
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-03 | AMB-03 | login with correct password returns JWT accepted on protected endpoint")
+    void tc03_loginWithTheCorrectPassword() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.createBasicCustomerWithBalance("01012345678", "Secret@2026", "0.00");
+            final MockMvc mvc = h.mockMvc();
+
+            final String loginResp = mvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"phone\":\"01012345678\",\"password\":\"Secret@2026\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andReturn().getResponse().getContentAsString();
+            final String token = h.objectMapper.readTree(loginResp).get("token").asText();
+
+            mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.phone").value("01012345678"));
+        }
     }
 
     @Test
-    @Disabled("TC-05: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-05 | AMB-03 | boundary: token missing (edge of authentication)")
-    void tc05_protectedEndpointWithoutAToken() {
-        // Given The system is running
-        //   And The request carries no token
-        // When a caller requests a protected endpoint without a token
-        // Then 401 Unauthorized
-        //   And nothing changed
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-04 | AMB-03 | login with wrong password (differs by 1 char) returns 401 and no token")
+    void tc04_loginWithAWrongPassword() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.createBasicCustomerWithBalance("01012345678", "Secret@2026", "0.00");
+            final MockMvc mvc = h.mockMvc();
+
+            mvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"phone\":\"01012345678\",\"password\":\"Secret@2027\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.token").doesNotExist());
+        }
     }
 
     @Test
-    @Disabled("TC-06: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-06 | FR-6, AMB-03 | boundary: role Customer is one level below the required role Admin")
-    void tc06_customerCallsAnAdminEndpoint() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And The endpoint 'add biller' requires the Admin role
-        // When the customer calls the add-biller endpoint with the customer token
-        // Then 403 Forbidden
-        //   And no biller created
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-05 | AMB-03 | calling protected endpoint without a token returns 401 Unauthorized")
+    void tc05_protectedEndpointWithoutAToken() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final MockMvc mvc = h.mockMvc();
+            final var customer = h.createBasicCustomerWithBalance("01012345678", "Secret@2026", "100.00");
+
+            mvc.perform(get("/api/v1/wallets/" + customer.getUserId()))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post("/api/payments/inquiries")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"biller_code\":\"ELECTROCO\",\"service_code\":\"ELECTRICITY\","
+                                    + "\"customer_reference\":\"M1\",\"inputs\":{\"meterNumber\":\"M1\"}}"))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     @Test
-    @Disabled("TC-07: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-07 | FR-2, BR-01 | boundary: level change Basic -> Verified moves the daily limit from 5,000.00 to 30,000.00")
-    void tc07_upgradeBasicToVerifiedRaisesThe() {
-        // Given A Basic customer exists (daily limit 5,000.00)
-        //   And An admin is logged in
-        // When the admin upgrades the customer to Verified and the daily limit is read
-        // Then Daily limit changes from 5,000.00 to 30,000.00
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-06 | FR-6, AMB-03 | Customer calling Admin endpoint returns 403 Forbidden and creates nothing")
+    void tc06_customerCallsAnAdminEndpoint() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "500.00");
+            final String token = h.tokenFor(customer);
+            final MockMvc mvc = h.mockMvc();
+
+            final String billerJson = """
+                    {"code":"GASCO","name":"GasCo","protocol":"REST/JSON","active":true,
+                     "services":[{"code":"GAS","name":"Gas","serviceType":"ELECTRICITY",
+                     "minimumAmount":5.00,"maximumAmount":5000.00,"requiredInputFields":["meter"],"active":true}]}
+                    """;
+            mvc.perform(PayLinkTestHarness.authedPost("/api/admin/catalog/billers/GASCO", token, billerJson)
+                            .with(req -> {
+                                req.setMethod("PUT");
+                                return req;
+                            }))
+                    .andExpect(status().isForbidden());
+
+            assertThat(h.catalogService.find("GASCO")).isEmpty();
+        }
     }
 
+    @Test
+    @DisplayName("TC-07 | FR-2, BR-01 | Admin upgrading customer Basic -> Verified raises daily limit to 30,000 EGP")
+    void tc07_upgradeBasicToVerifiedRaisesThe() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createBasicCustomerWithBalance("01012345678", "Pass@123", "0.00");
+            final var admin = h.createStaff("01000000001", "Pass@123", "ADMIN");
+            final String adminToken = h.tokenFor(admin);
+            final MockMvc mvc = h.mockMvc();
+
+            final LimitPolicy policy = new LimitPolicy(h.limitConfigRef.get());
+            assertThat(policy.check(VerificationLevel.BASIC, new BigDecimal("6000.00"), BigDecimal.ZERO).allowed())
+                    .isFalse();
+
+            mvc.perform(patch("/api/v1/accounts/" + customer.getUserId() + "/verify")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.verificationLevel").value("VERIFIED"));
+
+            final var refreshed = h.accountService.getUser(customer.getUserId());
+            assertThat(refreshed.getVerificationLevel()).isEqualTo("VERIFIED");
+            assertThat(policy.check(
+                    VerificationLevel.valueOf(refreshed.getVerificationLevel()),
+                    new BigDecimal("6000.00"),
+                    BigDecimal.ZERO).allowed()).isTrue();
+        }
+    }
 }

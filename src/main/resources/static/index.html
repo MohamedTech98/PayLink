@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayLink — Digital Wallet &amp; Bill Payment Portal</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Clean In-App Modal (Replaces browser prompt()) -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modal-title">Action Required</h3>
+        <button id="modal-close-btn" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <p id="modal-desc" class="subtitle"></p>
+      <div class="field" style="margin-top: 0.75rem;">
+        <label id="modal-input-label" for="modal-input">Reason / Note</label>
+        <input id="modal-input" type="text" placeholder="Enter details..." />
+      </div>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-outline" type="button">Cancel</button>
+        <button id="modal-confirm-btn" class="btn btn-primary" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authentication Gate -->
+  <section id="auth-screen" class="auth-shell">
+    <div class="auth-layout">
+      <div class="auth-hero">
+        <div class="brand-header">
+          <div class="brand-mark">PL</div>
+          <div>
+            <h1>PayLink</h1>
+            <p class="subtitle">Egypt Digital Wallet &amp; Utility Bill-Payment Platform</p>
+          </div>
+        </div>
+        <p class="hero-copy">
+          Pay electricity, water, and mobile bills safely from an ACID-ledger wallet. Every transaction uses hold-before-pay, strict idempotency, RabbitMQ notifications, and daily CSV reconciliation.
+        </p>
+        <div class="hero-pills">
+          <span class="hero-pill">ACID Ledger</span>
+          <span class="hero-pill">Idempotent Payments</span>
+          <span class="hero-pill">RabbitMQ DLQ Retries</span>
+          <span class="hero-pill">ElectroCo v2 + AquaCo + TopUpNet</span>
+        </div>
+      </div>
+
+      <div class="auth-card">
+        <div class="tabs-pill">
+          <button id="tab-btn-login" class="pill-btn active" type="button">Sign In</button>
+          <button id="tab-btn-register" class="pill-btn" type="button">Create Account</button>
+        </div>
+
+        <form id="login-form" class="auth-form">
+          <div class="field">
+            <label for="login-phone">Egyptian Mobile Number (11 digits starting with 01)</label>
+            <input id="login-phone" type="tel" inputmode="numeric" maxlength="11"
+                   pattern="^01[0-9]{9}$" placeholder="01012345678" required />
+            <div id="login-phone-hint" class="helper-text">Format: 11 digits starting with 01 (e.g. 01012345678)</div>
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" placeholder="Enter your password" required />
+          </div>
+          <button class="btn btn-primary btn-full" type="submit">Sign In</button>
+
+          <div class="demo-box">
+            <div class="demo-title">One-Click Demo Accounts <span class="muted">(Password: <code>PayLink@2026</code>)</span></div>
+            <div class="demo-cards">
+              <button type="button" class="demo-card-btn" data-phone="01012345678">
+                <strong>Sara Hassan</strong>
+                <span>Verified Customer · 2,500 EGP</span>
+              </button>
+              <button type="button" class="demo-card-btn" data-phone="01098765432">
+                <strong>Omar Basic</strong>
+                <span>Basic Customer · 1,000 EGP</span>
+              </button>
+              <button type="button" class="demo-card-btn" data-phone="01000000003">
+                <strong>Karim Shop</strong>
+                <span>Agent · 40% Fee Commission</span>
+              </button>
+              <button type="button" class="demo-card-btn" data-phone="01000000002">
+                <strong>Nadia Support</strong>
+                <span>Support · Refunds &amp; Recon</span>
+              </button>
+              <button type="button" class="demo-card-btn demo-card-wide" data-phone="01000000001">
+                <strong>PayLink Admin</strong>
+                <span>Daily Totals · Outage &amp; Biller Fault Lab · Catalog · Config</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <form id="register-form" class="auth-form hidden">
+          <div class="field">
+            <label for="reg-name">Full Name</label>
+            <input id="reg-name" type="text" placeholder="Mona Ali" required />
+          </div>
+          <div class="field">
+            <label for="reg-phone">Egyptian Mobile Number (11 digits starting with 01)</label>
+            <input id="reg-phone" type="tel" inputmode="numeric" maxlength="11"
+                   pattern="^01[0-9]{9}$" placeholder="01055551234" required />
+            <div id="reg-phone-hint" class="helper-text">Must be exactly 11 digits starting with 01</div>
+          </div>
+          <div class="field">
+            <label for="reg-email">Email (optional — enables email receipts)</label>
+            <input id="reg-email" type="email" placeholder="mona@example.com" />
+          </div>
+          <div class="field">
+            <label for="reg-password">Password (minimum 6 characters)</label>
+            <input id="reg-password" type="password" minlength="6" placeholder="Secret@123" required />
+          </div>
+          <button class="btn btn-primary btn-full" type="submit">Create Customer &amp; Free EGP Wallet</button>
+        </form>
+
+        <div class="auth-footer">
+          <a href="/swagger-ui/index.html" target="_blank" rel="noopener">OpenAPI / Swagger UI</a>
+          <span>&middot;</span>
+          <a href="/actuator/health" target="_blank" rel="noopener">System Health</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Authenticated Application Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">PL</div>
+        <div>
+          <div class="brand-name">PayLink</div>
+          <div id="sidebar-role-badge" class="role-badge">CUSTOMER</div>
+        </div>
+      </div>
+
+      <nav id="sidebar-nav" class="nav-list"></nav>
+
+      <div class="sidebar-user">
+        <div id="user-name" class="user-name">User</div>
+        <div id="user-meta" class="user-meta">010...</div>
+        <div class="sidebar-links">
+          <a href="/swagger-ui/index.html" target="_blank" rel="noopener">API Docs</a>
+          <span>&middot;</span>
+          <a href="/actuator/health" target="_blank" rel="noopener">Health</a>
+        </div>
+        <button id="logout-btn" class="btn btn-outline btn-full" type="button">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Wallet &amp; Ledger</h2>
+          <p id="page-subtitle" class="subtitle">Ledger-derived balances and immutable financial records</p>
+        </div>
+        <div class="topbar-actions">
+          <div id="topbar-balance-pill" class="balance-pill hidden">
+            <span>Available</span>
+            <strong id="topbar-balance-val">0.00 EGP</strong>
+          </div>
+          <button id="refresh-view-btn" class="btn btn-outline btn-sm" type="button">Refresh Data</button>
+        </div>
+      </header>
+
+      <!-- VIEW: WALLET -->
+      <section id="view-wallet" class="view-panel hidden">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Available Balance</div>
+            <div id="wallet-available" class="kpi-value">0.00 EGP</div>
+            <div class="kpi-hint">Spendable funds (sum of immutable ledger entries)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Held Balance</div>
+            <div id="wallet-held" class="kpi-value kpi-amber">0.00 EGP</div>
+            <div class="kpi-hint">Locked while a payment is Pending or Unknown</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Daily Payment Limit</div>
+            <div id="wallet-verification" class="kpi-value-sm">BASIC</div>
+            <div id="wallet-daily-limit-hint" class="kpi-hint">5,000.00 EGP / Cairo day</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Account Status</div>
+            <div id="wallet-account-status" class="kpi-value-sm">ACTIVE</div>
+            <div id="wallet-id-hint" class="kpi-hint">Wallet ID: —</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Add Money to Wallet</h3>
+            <p class="card-desc">Choose an amount to credit instantly. A permanent entry will appear in your audit ledger.</p>
+            <form id="topup-form" class="stack-form">
+              <div id="agent-topup-target-wrap" class="agent-box hidden">
+                <div class="field">
+                  <label for="topup-target-phone">Customer Mobile (Agent Cash Deposit)</label>
+                  <div class="inline-row">
+                    <input id="topup-target-phone" type="tel" inputmode="numeric" maxlength="11"
+                           placeholder="01012345678" />
+                    <button id="lookup-topup-customer-btn" type="button" class="btn btn-outline btn-sm">Find Customer</button>
+                  </div>
+                  <div id="topup-customer-resolved" class="field-hint">Leave blank to top up your own wallet instead</div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label>Quick Amount (EGP)</label>
+                <div class="chip-row">
+                  <button type="button" class="chip-btn topup-preset" data-amount="100">+100 EGP</button>
+                  <button type="button" class="chip-btn topup-preset" data-amount="250">+250 EGP</button>
+                  <button type="button" class="chip-btn topup-preset" data-amount="500">+500 EGP</button>
+                  <button type="button" class="chip-btn topup-preset" data-amount="1000">+1,000 EGP</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="topup-amount">Custom Amount (EGP)</label>
+                <input id="topup-amount" type="number" step="0.01" min="0.01" value="500.00" required />
+              </div>
+
+              <div id="topup-source-wrap" class="field">
+                <label for="topup-source">Funding Method</label>
+                <select id="topup-source">
+                  <option value="SIMULATED_CARD">Bank Card (Simulated Instant Credit)</option>
+                  <option value="AGENT_CASH">Agent Cash Deposit</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="topup-ref">Bank Receipt / Card Reference (optional)</label>
+                <input id="topup-ref" type="text" placeholder="Auto-generated if blank (e.g. CARD-REF-8492)" />
+                <div class="helper-text">
+                  Simulated bank gateway authorization number stored with this top-up for audit &amp; dispute tracing.
+                </div>
+              </div>
+
+              <button class="btn btn-primary" type="submit">Credit Wallet Now</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Ledger History (Latest First)</h3>
+            <p class="card-desc">Every Top-Up, Hold, Capture, Release (Auto-Refund), Refund, or Agent Commission.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Movement</th>
+                    <th>Bucket</th>
+                    <th>Amount</th>
+                  </tr>
+                </thead>
+                <tbody id="wallet-ledger-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: PAY A BILL -->
+      <section id="view-pay" class="view-panel hidden">
+        <div class="two-col">
+          <div class="card">
+            <h3>Step 1: Choose Biller &amp; Enter Details</h3>
+            <p class="card-desc">Select a utility provider below. PayLink fetches your live bill and calculates fees first.</p>
+
+            <div id="biller-cards-grid" class="biller-grid"></div>
+
+            <form id="inquiry-form" class="stack-form">
+              <div id="agent-pay-customer-wrap" class="agent-box hidden">
+                <div class="field">
+                  <label for="pay-customer-phone">Customer Mobile (Agent-Assisted Payment)</label>
+                  <div class="inline-row">
+                    <input id="pay-customer-phone" type="tel" inputmode="numeric" maxlength="11"
+                           placeholder="01012345678" />
+                    <button id="lookup-pay-customer-btn" type="button" class="btn btn-outline btn-sm">Find Customer</button>
+                  </div>
+                  <div id="pay-customer-resolved" class="field-hint">Search by 11-digit Egyptian mobile starting with 01</div>
+                </div>
+                <label class="checkbox-row">
+                  <input id="pay-customer-consent" type="checkbox" checked />
+                  <span>Customer consent verified (charges customer wallet; you earn 40% of the service fee)</span>
+                </label>
+              </div>
+
+              <div class="two-mini-col">
+                <div class="field">
+                  <label for="pay-biller">Selected Biller</label>
+                  <select id="pay-biller" required></select>
+                </div>
+                <div class="field">
+                  <label for="pay-service">Service Type</label>
+                  <select id="pay-service" required></select>
+                </div>
+              </div>
+
+              <div id="pay-dynamic-inputs" class="stack-form"></div>
+
+              <div id="pay-requested-amount-wrap" class="field hidden">
+                <label for="pay-requested-amount">Recharge Amount (EGP)</label>
+                <input id="pay-requested-amount" type="number" step="0.01" min="5.00" value="100.00" />
+                <div class="helper-text">TopUpNet charges 1.5% service fee (minimum 1.00 EGP).</div>
+              </div>
+
+              <button class="btn btn-primary" type="submit">Fetch Bill &amp; Preview Fee</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Step 2: Review Total &amp; Confirm Payment</h3>
+            <div id="inquiry-quote-empty" class="empty-box">
+              <strong>No quote loaded yet</strong>
+              <p>Click <em>Fetch Bill &amp; Preview Fee</em> on the left to inspect the exact bill amount and service fee before holding money from your wallet.</p>
+            </div>
+
+            <div id="inquiry-quote-box" class="hidden">
+              <div class="quote-summary">
+                <div class="quote-row"><span>Biller &amp; Service</span><strong id="q-biller">—</strong></div>
+                <div class="quote-row"><span>Bill / Recharge Amount</span><strong id="q-bill">0.00 EGP</strong></div>
+                <div class="quote-row"><span>PayLink Service Fee</span><strong id="q-fee">0.00 EGP</strong></div>
+                <div class="quote-row quote-total"><span>Total Hold From Wallet</span><strong id="q-total">0.00 EGP</strong></div>
+              </div>
+
+              <div class="field" style="margin-bottom: 0.9rem;">
+                <label for="pay-idempotency-key">Duplicate Protection Key (Idempotency-Key)</label>
+                <div class="inline-row">
+                  <input id="pay-idempotency-key" type="text" readonly />
+                  <button id="regen-idem-btn" type="button" class="btn btn-outline btn-sm">New Key</button>
+                </div>
+                <div class="helper-text">Re-sending with the same key safely returns the original receipt without charging twice.</div>
+              </div>
+
+              <div class="inline-row">
+                <button id="confirm-pay-btn" type="button" class="btn btn-primary" style="flex:1;">Confirm &amp; Pay Now</button>
+                <button id="replay-pay-btn" type="button" class="btn btn-outline" title="Send again with the exact same Idempotency-Key">Test Replay</button>
+              </div>
+            </div>
+
+            <div id="payment-result-box" class="result-card hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: PAYMENTS & REFUNDS -->
+      <section id="view-payments" class="view-panel hidden">
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Payments History</h3>
+              <p class="card-desc" style="margin-bottom:0;">Failed payments are released/refunded automatically; Completed payments can request a Support refund.</p>
+            </div>
+            <div class="chip-row" id="payment-status-filters">
+              <button type="button" class="chip-btn active" data-status="ALL">All</button>
+              <button type="button" class="chip-btn" data-status="COMPLETED">Completed</button>
+              <button type="button" class="chip-btn" data-status="REFUNDED">Auto-Refunded</button>
+              <button type="button" class="chip-btn" data-status="UNKNOWN">Unknown</button>
+              <button type="button" class="chip-btn" data-status="REJECTED">Rejected</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Reference</th>
+                  <th>Biller / Service</th>
+                  <th>Bill</th>
+                  <th>Fee</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>Reason / Outcome</th>
+                  <th>Created</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="payments-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 1rem;">
+          <h3>Post-Completion Refund Requests</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Refund ID</th>
+                  <th>Payment</th>
+                  <th>Amount</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th>Requested</th>
+                </tr>
+              </thead>
+              <tbody id="customer-refunds-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: NOTIFICATIONS -->
+      <section id="view-notifications" class="view-panel hidden">
+        <div class="card">
+          <h3>Notification Inbox (RabbitMQ Async Delivery)</h3>
+          <p class="card-desc">SMS, Push, and Email messages sent after payment commit or failure, including DLQ retry attempts.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Event</th>
+                  <th>Channel</th>
+                  <th>Recipient</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody id="notifications-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SUPPORT -->
+      <section id="view-support" class="view-panel hidden">
+        <div class="card">
+          <h3>Inspect Payment Full Audit Timeline</h3>
+          <p class="card-desc">Enter any payment reference (or click one from recent payments below) to inspect state transitions, ledger movements, biller calls, and notifications.</p>
+          <form id="support-search-form" class="inline-row">
+            <input id="support-search-ref" type="text" placeholder="Enter Payment Reference (e.g. PL-...)" required />
+            <button class="btn btn-primary" type="submit">Inspect Timeline</button>
+          </form>
+          <div id="support-recent-refs" class="chip-row" style="margin-top:0.65rem;"></div>
+          <div id="support-timeline-result" class="timeline-result hidden"></div>
+        </div>
+
+        <div class="two-col" style="margin-top: 1rem;">
+          <div class="card">
+            <h3>Customer Account Controls</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Mobile</th>
+                    <th>Role</th>
+                    <th>Level</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="support-users-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Refund Requests Queue</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Payment</th>
+                    <th>Amount</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                    <th>Decision</th>
+                  </tr>
+                </thead>
+                <tbody id="support-refunds-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: RECONCILIATION -->
+      <section id="view-reconciliation" class="view-panel hidden">
+        <div class="two-col">
+          <div class="card">
+            <h3>Run Daily Settlement Reconciliation</h3>
+            <p class="card-desc">Compare PayLink transactions against a biller settlement CSV synchronously or asynchronously via RabbitMQ.</p>
+            <form id="recon-form" class="stack-form">
+              <div class="two-mini-col">
+                <div class="field">
+                  <label for="recon-biller">Biller</label>
+                  <select id="recon-biller">
+                    <option value="ELECTROCO">ELECTROCO</option>
+                    <option value="AQUACO">AQUACO</option>
+                    <option value="TOPUPNET">TOPUPNET</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="recon-date">Settlement Date (Cairo)</label>
+                  <input id="recon-date" type="date" required />
+                </div>
+              </div>
+
+              <div class="inline-row" style="flex-wrap:wrap;">
+                <button id="recon-fill-sample-btn" type="button" class="btn btn-outline btn-sm">Load Sample CSV</button>
+                <span class="helper-text">Populates a ready-to-test settlement CSV header + sample rows</span>
+              </div>
+
+              <div class="field">
+                <label for="recon-csv">Settlement CSV Content</label>
+                <textarea id="recon-csv" rows="6" placeholder="payment_reference,biller_reference,amount,timestamp,status"></textarea>
+              </div>
+              <div class="inline-row">
+                <button class="btn btn-primary" type="submit">Run Now</button>
+                <button id="recon-dispatch-btn" type="button" class="btn btn-outline">Queue via RabbitMQ</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Unresolved UNKNOWN Payments</h3>
+            <p class="card-desc">Payments awaiting confirmation or settlement resolution.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Reference</th>
+                    <th>Biller</th>
+                    <th>Total</th>
+                    <th>Age</th>
+                  </tr>
+                </thead>
+                <tbody id="recon-unresolved-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 1rem;">
+          <h3>Settlement Reports</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Biller</th>
+                  <th>File</th>
+                  <th>Matched</th>
+                  <th>Resolved</th>
+                  <th>Flagged</th>
+                  <th>Unresolved</th>
+                </tr>
+              </thead>
+              <tbody id="recon-reports-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 1rem;">
+          <h3>Flagged Discrepancies</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Reference</th>
+                  <th>Issue Type</th>
+                  <th>PayLink Record</th>
+                  <th>Settlement File</th>
+                  <th>Details</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="recon-diff-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: ADMIN DASHBOARD -->
+      <section id="view-admin" class="view-panel hidden">
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Daily Totals &amp; Revenue Report (Cairo Day)</h3>
+              <p class="card-desc" style="margin-bottom:0;">Completed bill volume, service fees earned, agent commissions paid, failures, and rejections.</p>
+            </div>
+            <div class="inline-row">
+              <input id="admin-totals-date" type="date" />
+              <button id="load-daily-totals-btn" class="btn btn-outline btn-sm" type="button">Load Totals</button>
+            </div>
+          </div>
+          <div id="admin-totals-kpis" class="kpi-grid"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Biller</th>
+                  <th>Completed</th>
+                  <th>Volume</th>
+                  <th>Fees Earned</th>
+                  <th>Commissions</th>
+                  <th>Failed</th>
+                  <th>Rejected</th>
+                </tr>
+              </thead>
+              <tbody id="admin-biller-totals-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top: 1rem;">
+          <div class="card">
+            <h3>Demo Failure &amp; Outage Simulation Lab</h3>
+            <p class="card-desc">Simulate biller rejections/timeouts (auto-release/refund) or notification provider outages (RabbitMQ 3-retry DLQ).</p>
+            <h4>1. Mock Biller Fault Controls (Local Docker Mocks)</h4>
+            <div id="admin-biller-mocks" class="mock-grid"></div>
+            <hr class="divider" />
+            <h4>2. Notification Provider Outages (Hard Case #5)</h4>
+            <div id="admin-fault-controls" class="fault-grid"></div>
+          </div>
+
+          <div class="card">
+            <h3>Biller Catalog &amp; Promotions</h3>
+            <div class="table-wrap" style="margin-bottom:0.9rem;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Name</th>
+                    <th>Protocol</th>
+                    <th>Status</th>
+                    <th>Toggle</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-billers-body"></tbody>
+              </table>
+            </div>
+            <hr class="divider" />
+            <h4>Create / Update Zero-Fee Promotion</h4>
+            <form id="promo-form" class="stack-form">
+              <div class="two-mini-col">
+                <input id="promo-code" type="text" placeholder="PROMO-CODE" required />
+                <select id="promo-biller">
+                  <option value="ELECTROCO">ELECTROCO</option>
+                  <option value="AQUACO">AQUACO</option>
+                  <option value="TOPUPNET">TOPUPNET</option>
+                </select>
+              </div>
+              <input id="promo-name" type="text" placeholder="Promotion name" required />
+              <div class="two-mini-col">
+                <input id="promo-start" type="date" required />
+                <input id="promo-end" type="date" required />
+              </div>
+              <div class="inline-row">
+                <input id="promo-reason" type="text" placeholder="Audit reason" required />
+                <label class="checkbox-row" style="margin:0;white-space:nowrap;"><input id="promo-active" type="checkbox" checked /> Active</label>
+              </div>
+              <button class="btn btn-primary btn-sm" type="submit">Save Promotion</button>
+            </form>
+            <div id="admin-promos-list" style="margin-top:0.75rem;"></div>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top: 1rem;">
+          <div class="card">
+            <h3>Live System Configuration (No Redeploy)</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Key</th>
+                    <th>Value</th>
+                    <th>Update</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-config-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Provision Staff / Agent &amp; Upgrade Verification</h3>
+            <form id="staff-form" class="stack-form">
+              <div class="two-mini-col">
+                <input id="staff-name" type="text" placeholder="Full Name" required />
+                <input id="staff-phone" type="tel" inputmode="numeric" maxlength="11"
+                       pattern="^01[0-9]{9}$" placeholder="01077778888" required />
+              </div>
+              <div class="two-mini-col">
+                <input id="staff-email" type="email" placeholder="staff@paylink.local" />
+                <select id="staff-role">
+                  <option value="AGENT">AGENT</option>
+                  <option value="SUPPORT">SUPPORT</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+              <div class="inline-row">
+                <input id="staff-password" type="password" minlength="6" placeholder="Password (min 6)" required />
+                <button class="btn btn-primary btn-sm" type="submit">Provision</button>
+              </div>
+            </form>
+            <hr class="divider" />
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Mobile</th>
+                    <th>Level</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-verify-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 1rem;">
+          <h3>Immutable Audit Log (Latest 40)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Action</th>
+                  <th>Entity</th>
+                  <th>Actor</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="admin-audit-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

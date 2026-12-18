@@ -3,6 +3,11 @@ spring:
     name: paylink
   profiles:
     default: local
+  datasource:
+    hikari:
+      maximum-pool-size: 50
+      minimum-idle: 10
+      connection-timeout: 15000
   jpa:
     open-in-view: false
     hibernate:
@@ -12,9 +17,21 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:paylink}
+    password: ${SPRING_RABBITMQ_PASSWORD:paylink_local_rabbit}
+    listener:
+      simple:
+        default-requeue-rejected: false
 
 server:
   port: 8080
+  tomcat:
+    threads:
+      max: 400
+    accept-count: 400
 
 management:
   endpoints:
@@ -27,6 +44,11 @@ management:
         enabled: true
 
 paylink:
+  auth:
+    jwt-secret: ${PAYLINK_JWT_SECRET:paylink-local-dev-jwt-secret-key-at-least-32-bytes-long}
+    token-ttl-minutes: 60
+  messaging:
+    rabbitmq-enabled: ${PAYLINK_RABBITMQ_ENABLED:true}
   limits:
     basic-daily: 5000.00
     verified-daily: 30000.00
@@ -53,6 +75,9 @@ paylink:
       - 15
   notifications:
     max-retries: 3
+    retry-delay-seconds: 1
+  reconciliation:
+    folder: ${PAYLINK_SETTLEMENTS_DIR:/data/settlements}
 
 ---
 spring:

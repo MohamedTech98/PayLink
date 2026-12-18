@@ -10,7 +10,7 @@ fi
 
 for attempt in $(seq 1 30); do
   if "${SQLCMD}" -C -b -S database -d master -U sa -P "${MSSQL_SA_PASSWORD}" \
-      -Q "IF DB_ID(N'paylink') IS NULL CREATE DATABASE [paylink]; IF DB_ID(N'paylink') IS NULL THROW 51000, 'PayLink database was not created.', 1;"; then
+      -Q "IF DB_ID(N'paylink') IS NULL CREATE DATABASE [paylink]; IF DB_ID(N'paylink') IS NULL THROW 51000, 'PayLink database was not created.', 1; IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = N'paylink') = 0 ALTER DATABASE [paylink] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;"; then
     "${SQLCMD}" -C -b -S database -d paylink -U sa -P "${MSSQL_SA_PASSWORD}" \
       -Q "SELECT DB_NAME() AS database_name;"
     echo "PayLink database exists and is accessible."

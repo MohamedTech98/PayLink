@@ -1,4 +1,3 @@
-
 name: PayLink CI
 
 on:
@@ -11,22 +10,91 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
+  build-test-coverage:
+    name: Build, Lint, Test & Coverage Gate
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Set up Java 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
 
-      - name: Lint - Check code style
-        run: mvn --batch-mode checkstyle:check
+      - name: Configure Maven Central Mirror (Avoid GitHub Actions 429)
+        run: |
+          mkdir -p ~/.m2
+          cat <<'EOF' > ~/.m2/settings.xml
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <name>Google Maven Central Mirror</name>
+                <mirrorOf>central</mirrorOf>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
 
-      - name: Build and run tests
-        run: mvn --batch-mode --no-transfer-progress clean test -Dmaven.test.failure.ignore=true
+      - name: Lint - Checkstyle
+        run: mvn --batch-mode --no-transfer-progress checkstyle:check
+
+      - name: Build, Run All Tests & Enforce 70% Domain Coverage
+        run: mvn --batch-mode --no-transfer-progress -Dmaven.artifact.threads=3 clean verify
+
+      - name: Report Domain Logic Coverage (%)
+        run: |
+          python3 - <<'EOF'
+          import csv, os
+          covered = missed = 0
+          with open('target/site/jacoco/jacoco.csv', newline='', encoding='utf-8') as f:
+              for row in csv.DictReader(f):
+                  missed += int(row['LINE_MISSED'])
+                  covered += int(row['LINE_COVERED'])
+          total = covered + missed
+          pct = (covered * 100.0 / total) if total else 0.0
+          msg = f"JaCoCo Domain Logic Line Coverage: {pct:.2f}% ({covered}/{total} lines; minimum gate: 70.00%)"
+          print(msg)
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a', encoding='utf-8') as s:
+                  s.write(f"### Test & Coverage Report\n- {msg}\n")
+          EOF
+
+      - name: Upload JaCoCo Coverage Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-report
+          path: target/site/jacoco/
+
+      - name: Build Docker Images (App & Mock Billers)
+        run: |
+          docker build --build-arg MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2 -t paylink-app:${{ github.sha }} .
+          docker build -t paylink-mocks:${{ github.sha }} ./mocks
+
+  deploy-local:
+    name: Deploy Full Stack Locally & Health Check
+    needs: build-test-coverage
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy with Docker Compose and Health Check
+        shell: pwsh
+        run: |
+          ./scripts/deploy-local.ps1
+          $health = Invoke-RestMethod -Uri "http://localhost:8080/actuator/health"
+          if ($health.status -ne "UP") {
+            Write-Warning "Health check failed; triggering rollback"
+            ./scripts/rollback.ps1
+            exit 1
+          }

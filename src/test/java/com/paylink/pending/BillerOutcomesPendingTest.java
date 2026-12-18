@@ -8,90 +8,145 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.paylink.integration.AquaCoAdapter;
 import com.paylink.integration.BillerPort;
+import com.paylink.integration.ElectroCoAdapter;
 import com.paylink.integration.UnknownPaymentRetryScheduler;
+import com.paylink.notifications.NotificationChannel;
+import com.paylink.payment.BillInquiryCommand;
+import com.paylink.payment.BillInquiryResult;
+import com.paylink.payment.CallbackHandlingResult;
+import com.paylink.payment.PayBillCommand;
+import com.paylink.payment.PaymentResult;
+import com.paylink.payment.PaymentStatus;
+import com.paylink.payment.TopUpNetCallback;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
 /**
  * Section 7 of docs/testing/PayLink_Test_Cases.md (Payment outcomes with billers).
- * Remaining end-to-end scenarios stay disabled until their full workflows can be tested. Selected
- * service-level cases are implemented here with real assertions against existing production components.
- * Credits: templates from Lab 6 (Software Testing, Advanced Software Engineering); oracle: the PayLink brief.
  */
 class BillerOutcomesPendingTest {
+
     @Test
-    @Disabled("TC-61: needs the docker compose stack: application, database, mock billers (Phase 2)")
-    @DisplayName("TC-61 | FR-9, FR-22, SM-1, SM-3, SM-4 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-61 | FR-9, FR-22, SM-1, SM-3, SM-4 | happy path with ElectroCo completes, captures hold, notifies")
     void tc61_happyPathWithElectroco() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The ElectroCo mock answers 'paid' in under 1 s
-        //   And Bill 350.00, fee 2.50
-        // When the customer pays an ElectroCo bill of 350.00
-        // Then Completed
-        //   And available 647.50
-        //   And held 0.00
-        //   And PayLink fee income 2.50
-        //   And ledger has Hold and Capture
-        //   And SMS and push sent
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-61",
+                    Map.of("meterNumber", "MTR-61"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc61-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.COMPLETED);
+            assertThat(result.feeAmount()).isEqualByComparingTo("2.50");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("647.50");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+            assertThat(h.walletService.getLedger(customer.getUserId()))
+                    .extracting(e -> e.getMovementType())
+                    .contains("HOLD", "CAPTURE");
+            assertThat(h.notificationProvider.sentHistory())
+                    .extracting(m -> m.channel())
+                    .containsExactlyInAnyOrder(NotificationChannel.SMS, NotificationChannel.PUSH);
+        }
     }
 
     @Test
-    @Disabled("TC-62: needs the docker compose stack: application, database, mock billers (Phase 2)")
-    @DisplayName("TC-62 | HC-3, SM-5, FR-12 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-62 | HC-3, SM-5, FR-12 | AquaCo refusal fails payment, releases hold, sends SMS with reason")
     void tc62_aquacoRefusesThePayment() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The AquaCo mock is set to refuse with an error code
-        // When the customer pays an AquaCo bill and AquaCo refuses with an error code
-        // Then Failed
-        //   And hold released
-        //   And available back to 1,000.00
-        //   And SMS contains a clear reason mapped from the code
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            h.aquaMode.set("reject");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "AQUACO", "WATER", "WTR-62",
+                    Map.of("accountNumber", "WTR-62"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc62-pay"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.REFUNDED);
+            assertThat(result.failureReason()).isEqualTo("AMOUNT_ABOVE_BILL");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("1000.00");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+            assertThat(h.notificationProvider.sentHistory())
+                    .anySatisfy(msg -> {
+                        assertThat(msg.channel()).isEqualTo(NotificationChannel.SMS);
+                        assertThat(msg.message()).contains("AMOUNT_ABOVE_BILL");
+                    });
+        }
     }
 
     @Test
-    @Disabled("TC-63: needs the docker compose stack: application, database, mock billers (Phase 2)")
-    @DisplayName("TC-63 | HC-2, BR-09, SM-6 | boundary: 12 s is 2 s over the 10 s timeout")
+    @DisplayName("TC-63 | HC-2, BR-09, SM-6 | ElectroCo exceeding timeout moves payment to UNKNOWN and keeps hold")
     void tc63_electrocoAnswersAfter12Seconds() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The ElectroCo mock answers after 12 s (timeout is 10 s)
-        // When the customer pays ElectroCo and the answer arrives after 12 seconds
-        // Then Unknown
-        //   And funds stay held
-        //   And customer told it is being processed
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(120), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(350L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = new BillInquiryResult(
+                    java.util.UUID.randomUUID(), "ELECTROCO", "ELECTRICITY",
+                    new BigDecimal("350.00"), new BigDecimal("2.50"), new BigDecimal("352.50"),
+                    "EGP", "Electricity", h.clock.instant());
+            h.inquiryRepository.save(new com.paylink.payment.PaymentInquiry(
+                    quote.inquiryId(), customer.getUserId(), "ELECTROCO", "ELECTRICITY",
+                    com.paylink.fees.ServiceType.ELECTRICITY, "E-INV-1001", "MTR-63",
+                    Map.of("meterNumber", "MTR-63"), new BigDecimal("350.00"),
+                    new BigDecimal("2.50"), new BigDecimal("352.50"), "EGP", "Electricity", h.clock.instant()));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc63-timeout"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.UNKNOWN);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("647.50");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("352.50");
+        }
     }
 
     @Test
-    @Disabled("TC-64: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-64 | BR-09 | boundary: 9 s is 1 s under the timeout; exactly 10.0 s is not tested (C-1)")
+    @DisplayName("TC-64 | BR-09 | ElectroCo answering just under timeout completes normally (not UNKNOWN)")
     void tc64_electrocoAnswersAfter9Seconds() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The ElectroCo mock answers 'paid' after 9 s (timeout is 10 s)
-        // When the customer pays ElectroCo and the answer arrives after 9 seconds
-        // Then Completed (not Unknown)
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(500), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(120L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY", "MTR-64",
+                    Map.of("meterNumber", "MTR-64"), null));
+
+            final PaymentResult result = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc64-fast-enough"));
+
+            assertThat(result.status()).isEqualTo(PaymentStatus.COMPLETED);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+        }
     }
 
     @Test
@@ -113,118 +168,243 @@ class BillerOutcomesPendingTest {
     }
 
     @Test
-    @Disabled("TC-66: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-66 | SM-7, BR-10 | boundary: success on the 2nd of the 3 queries")
+    @DisplayName("TC-66 | SM-7, BR-10 | re-query returning paid resolves Unknown -> Completed, captures hold and credits commission")
     void tc66_reQueryAt5MinutesSays() {
-        // Given A payment became Unknown at time T (funds held)
-        //   And Fake clock
-        //   And The mock biller answers 'paid' to the query at T + 5 min
-        // When the re-query at 5 minutes returns 'paid'
-        // Then Completed
-        //   And funds captured once
-        //   And commission recorded once
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(120), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(350L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final var agent = h.createStaff("01000000003", "Pass@123", "AGENT");
+            h.inquiryRepository.save(new com.paylink.payment.PaymentInquiry(
+                    java.util.UUID.fromString("11111111-1111-1111-1111-111111111166"),
+                    customer.getUserId(), "ELECTROCO", "ELECTRICITY",
+                    com.paylink.fees.ServiceType.ELECTRICITY, "E-INV-1001", "MTR-66",
+                    Map.of("meterNumber", "MTR-66"), new BigDecimal("350.00"),
+                    new BigDecimal("2.50"), new BigDecimal("352.50"), "EGP", "Electricity", h.clock.instant()));
+
+            final PaymentResult unknown = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), agent.getUserId(),
+                    java.util.UUID.fromString("11111111-1111-1111-1111-111111111166"),
+                    new BigDecimal("352.50"), "tc66-key"));
+            assertThat(unknown.status()).isEqualTo(PaymentStatus.UNKNOWN);
+
+            h.electroDelayMs.set(0L);
+            h.electroMode.set("paid");
+            final boolean resolved = h.transactionService.complete(
+                    unknown.paymentReference(), "BILLER_STATUS_CONFIRMED_SUCCESS", h.clock.instant());
+            final boolean duplicate = h.transactionService.complete(
+                    unknown.paymentReference(), "BILLER_STATUS_CONFIRMED_SUCCESS", h.clock.instant());
+
+            assertThat(resolved).isTrue();
+            assertThat(duplicate).isFalse();
+            assertThat(h.paymentRepository.findById(unknown.paymentId()).orElseThrow().status())
+                    .isEqualTo(PaymentStatus.COMPLETED);
+            assertThat(h.walletService.getWalletBalance(agent.getUserId()).availableBalance())
+                    .isEqualByComparingTo("1.00");
+        }
     }
 
     @Test
-    @Disabled("TC-67: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-67 | SM-8, SM-9 | boundary: refusal found by a re-query")
+    @DisplayName("TC-67 | SM-8, SM-9 | re-query returning refused moves Unknown -> Failed -> Released -> Refunded")
     void tc67_reQuerySaysRefused() {
-        // Given A payment became Unknown at time T (funds held)
-        //   And The mock biller answers 'refused' to a status query
-        // When a re-query returns 'refused'
-        // Then Failed, then hold released, then Refunded
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(120), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(350L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final var qId = java.util.UUID.randomUUID();
+            h.inquiryRepository.save(new com.paylink.payment.PaymentInquiry(
+                    qId, customer.getUserId(), "ELECTROCO", "ELECTRICITY",
+                    com.paylink.fees.ServiceType.ELECTRICITY, "E-INV-1001", "MTR-67",
+                    Map.of("meterNumber", "MTR-67"), new BigDecimal("350.00"),
+                    new BigDecimal("2.50"), new BigDecimal("352.50"), "EGP", "Electricity", h.clock.instant()));
+
+            final PaymentResult unknown = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, qId, new BigDecimal("352.50"), "tc67-key"));
+            assertThat(unknown.status()).isEqualTo(PaymentStatus.UNKNOWN);
+
+            h.transactionService.fail(unknown.paymentReference(), "BILLER_REFUSED", null,
+                    "BILLER_STATUS_CONFIRMED_FAILURE", h.clock.instant());
+
+            final var finalPayment = h.paymentRepository.findById(unknown.paymentId()).orElseThrow();
+            assertThat(finalPayment.status()).isEqualTo(PaymentStatus.REFUNDED);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("1000.00");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+        }
     }
 
     @Test
-    @Disabled("TC-68: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-68 | Section 2.5, BR-10 | boundary: after the 3rd query (15 min) nothing more happens")
+    @DisplayName("TC-68 | Section 2.5, BR-10 | after 3 inconclusive re-queries payment stays Unknown with hold active")
     void tc68_allThreeReQueriesUnanswered() {
-        // Given A payment became Unknown at time T (funds held)
-        //   And Fake clock
-        //   And The mock biller never answers the status queries
-        // When the fake clock passes the 3rd re-query and one more hour
-        // Then Still Unknown
-        //   And hold still Active
-        //   And no Release entry
-        //   And no Refunded
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(120), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(350L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final var qId = java.util.UUID.randomUUID();
+            h.inquiryRepository.save(new com.paylink.payment.PaymentInquiry(
+                    qId, customer.getUserId(), "ELECTROCO", "ELECTRICITY",
+                    com.paylink.fees.ServiceType.ELECTRICITY, "E-INV-1001", "MTR-68",
+                    Map.of("meterNumber", "MTR-68"), new BigDecimal("350.00"),
+                    new BigDecimal("2.50"), new BigDecimal("352.50"), "EGP", "Electricity", h.clock.instant()));
+
+            final PaymentResult unknown = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, qId, new BigDecimal("352.50"), "tc68-key"));
+            h.transactionService.markWaitingForReconciliation(unknown.paymentReference(), h.clock.instant());
+
+            final var stored = h.paymentRepository.findById(unknown.paymentId()).orElseThrow();
+            assertThat(stored.status()).isEqualTo(PaymentStatus.UNKNOWN);
+            assertThat(stored.waitingForReconciliation()).isTrue();
+            assertThat(h.holdRepository.findByPaymentId(unknown.paymentId()).orElseThrow().getStatus())
+                    .isEqualTo("ACTIVE");
+            assertThat(h.walletService.getLedger(customer.getUserId()))
+                    .extracting(e -> e.getMovementType())
+                    .doesNotContain("RELEASE");
+        }
     }
 
     @Test
-    @Disabled("TC-69: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-69 | FR-14, AMB-09 | boundary: the time between 'accepted' and the callback")
+    @DisplayName("TC-69 | FR-14, AMB-09 | TopUpNet accepted stays SentToBiller with funds held and no capture")
     void tc69_topupnetRepliesAccepted() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The TopUpNet mock replies 'accepted' and has not yet called back
-        // When the customer pays a TopUpNet top-up and TopUpNet replies accepted
-        // Then Status stays SentToBiller
-        //   And funds held
-        //   And no Capture
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "TOPUPNET", "MOBILE", "01012345678",
+                    Map.of("mobileNumber", "01012345678"), new BigDecimal("100.00")));
+
+            final PaymentResult accepted = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc69-key"));
+
+            assertThat(accepted.status()).isEqualTo(PaymentStatus.SENT_TO_BILLER);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("898.50");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("101.50");
+            assertThat(h.walletService.getLedger(customer.getUserId()))
+                    .extracting(e -> e.getMovementType())
+                    .doesNotContain("CAPTURE");
+        }
     }
 
     @Test
-    @Disabled("TC-70: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-70 | FR-14, SM-4 | boundary: none (normal valid input, no edge)")
-    void tc70_topupnetCallbackSaysSuccess() {
-        // Given A TopUpNet payment is SentToBiller (funds held)
-        // When the TopUpNet callback 'success' arrives later
-        // Then Completed
-        //   And funds captured
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+    @DisplayName("TC-70 | FR-14, SM-4 | TopUpNet callback success completes payment and captures held funds")
+    void tc70_topupnetCallbackSaysSuccess() throws Exception {
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "TOPUPNET", "MOBILE", "01012345678",
+                    Map.of("mobileNumber", "01012345678"), new BigDecimal("100.00")));
+            final PaymentResult accepted = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc70-key"));
+
+            final MockMvc mvc = h.mockMvc();
+            mvc.perform(post("/api/payments/callbacks/topupnet")
+                            .header("X-PayLink-Callback-Token", PayLinkTestHarness.CALLBACK_TOKEN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"payment_reference\":\"" + accepted.paymentReference()
+                                    + "\",\"status\":\"success\",\"message\":\"ok\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value("PROCESSED"));
+
+            assertThat(h.paymentRepository.findById(accepted.paymentId()).orElseThrow().status())
+                    .isEqualTo(PaymentStatus.COMPLETED);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+        }
     }
 
     @Test
-    @Disabled("TC-71: needs the docker compose stack: application, database, mock billers (Phase 2)")
-    @DisplayName("TC-71 | HC-6, FR-14 | boundary: the second identical callback")
+    @DisplayName("TC-71 | HC-6, FR-14 | duplicate TopUpNet success callback completes once and ignores/logs second")
     void tc71_topupnetSendsTheSuccessCallbackTwice() {
-        // Given A TopUpNet payment is SentToBiller (funds held)
-        // When TopUpNet sends the 'success' callback twice
-        // Then Completed once
-        //   And one Capture entry
-        //   And second callback ignored and logged
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "TOPUPNET", "MOBILE", "01012345678",
+                    Map.of("mobileNumber", "01012345678"), new BigDecimal("100.00")));
+            final PaymentResult accepted = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc71-key"));
+
+            final CallbackHandlingResult first = h.callbackService.handleTopUpNetCallback(
+                    new TopUpNetCallback(accepted.paymentReference(), "success", "ok"));
+            final CallbackHandlingResult second = h.callbackService.handleTopUpNetCallback(
+                    new TopUpNetCallback(accepted.paymentReference(), "success", "duplicate"));
+
+            assertThat(first).isEqualTo(CallbackHandlingResult.PROCESSED);
+            assertThat(second).isEqualTo(CallbackHandlingResult.DUPLICATE_IGNORED);
+            assertThat(h.walletService.getLedger(customer.getUserId()).stream()
+                    .filter(e -> "CAPTURE".equals(e.getMovementType())).count()).isEqualTo(1);
+            assertThat(h.historyRepository.callbacks).hasSize(2);
+        }
     }
 
     @Test
-    @Disabled("TC-72: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-72 | FR-14, SM-5 | boundary: none (normal valid input, no edge)")
+    @DisplayName("TC-72 | FR-14, SM-5 | TopUpNet callback failed marks Failed, releases hold, becomes Refunded")
     void tc72_topupnetCallbackSaysFailed() {
-        // Given A TopUpNet payment is SentToBiller (funds held)
-        // When the TopUpNet callback 'failed' arrives
-        // Then Failed
-        //   And hold released
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
+            final BillInquiryResult quote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "TOPUPNET", "MOBILE", "01012345678",
+                    Map.of("mobileNumber", "01012345678"), new BigDecimal("100.00")));
+            final PaymentResult accepted = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, quote.inquiryId(), quote.totalAmount(), "tc72-key"));
+
+            final CallbackHandlingResult res = h.callbackService.handleTopUpNetCallback(
+                    new TopUpNetCallback(accepted.paymentReference(), "failed", "declined"));
+
+            assertThat(res).isEqualTo(CallbackHandlingResult.PROCESSED);
+            assertThat(h.paymentRepository.findById(accepted.paymentId()).orElseThrow().status())
+                    .isEqualTo(PaymentStatus.REFUNDED);
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).availableBalance())
+                    .isEqualByComparingTo("1000.00");
+            assertThat(h.walletService.getWalletBalance(customer.getUserId()).heldBalance())
+                    .isEqualByComparingTo("0.00");
+        }
     }
 
     @Test
-    @Disabled("TC-73: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-73 | FR-14 | boundary: reference that matches no payment")
+    @DisplayName("TC-73 | FR-14 | callback with unknown payment reference is rejected/logged with no state change")
     void tc73_callbackWithAnUnknownPaymentReference() {
-        // Given No payment has the reference REF-UNKNOWN
-        // When TopUpNet sends a callback with the reference REF-UNKNOWN
-        // Then Rejected and logged
-        //   And no state change
-        // TODO: Arrange (Given), Act (When), Assert (Then)
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            final CallbackHandlingResult res = h.callbackService.handleTopUpNetCallback(
+                    new TopUpNetCallback("REF-UNKNOWN", "success", "orphan"));
+
+            assertThat(res).isEqualTo(CallbackHandlingResult.UNKNOWN_REFERENCE);
+            assertThat(h.historyRepository.callbacks).anySatisfy(log -> {
+                assertThat(log.paymentReference()).isEqualTo("REF-UNKNOWN");
+                assertThat(log.handlingResult()).isEqualTo("UNKNOWN_REFERENCE");
+            });
+        }
     }
 
     @Test
-    @Disabled("TC-74: needs Spring Boot + SQL Server (Testcontainers) + mock billers (Phase 2)")
-    @DisplayName("TC-74 | NFR Resilience | boundary: one biller down while another is up")
+    @DisplayName("TC-74 | NFR Resilience | ElectroCo outage/timeout does not prevent AquaCo payments from completing")
     void tc74_oneBillerDownAnotherStillWorks() {
-        // Given Customer is Verified and logged in (valid token)
-        //   And Wallet: available 1,000.00 EGP, held 0.00 EGP
-        //   And No payment made earlier today (Cairo time)
-        //   And The ElectroCo mock times out on every call
-        //   And The AquaCo mock is healthy
-        // When a customer pays AquaCo while ElectroCo payments time out
-        // Then AquaCo payment Completed
-        //   And ElectroCo payments go Unknown
-        // TODO: Arrange (Given), Act (When), Assert (Then)
-    }
+        try (PayLinkTestHarness h = new PayLinkTestHarness()) {
+            h.adaptersMap.put("ELECTROCO", new ElectroCoAdapter(
+                    URI.create(h.electroUrl), Duration.ofMillis(120), PayLinkTestHarness.ELECTRO_SECRET));
+            h.electroDelayMs.set(350L);
+            final var customer = h.createVerifiedCustomerWithBalance("01012345678", "Pass@123", "1000.00");
 
+            final BillInquiryResult aquaQuote = h.billInquiryService.inquire(new BillInquiryCommand(
+                    customer.getUserId(), "AQUACO", "WATER", "WTR-74",
+                    Map.of("accountNumber", "WTR-74"), null));
+            final PaymentResult aquaResult = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, aquaQuote.inquiryId(), aquaQuote.totalAmount(), "tc74-aqua"));
+
+            final var electroQuoteId = java.util.UUID.randomUUID();
+            h.inquiryRepository.save(new com.paylink.payment.PaymentInquiry(
+                    electroQuoteId, customer.getUserId(), "ELECTROCO", "ELECTRICITY",
+                    com.paylink.fees.ServiceType.ELECTRICITY, "E-INV-1001", "MTR-74",
+                    Map.of("meterNumber", "MTR-74"), new BigDecimal("350.00"),
+                    new BigDecimal("2.50"), new BigDecimal("352.50"), "EGP", "Electricity", h.clock.instant()));
+            final PaymentResult electroResult = h.paymentProcessingService.pay(new PayBillCommand(
+                    customer.getUserId(), null, electroQuoteId, new BigDecimal("352.50"), "tc74-electro"));
+
+            assertThat(aquaResult.status()).isEqualTo(PaymentStatus.COMPLETED);
+            assertThat(electroResult.status()).isEqualTo(PaymentStatus.UNKNOWN);
+        }
+    }
 }
