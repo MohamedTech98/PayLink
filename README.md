@@ -1,5 +1,14 @@
 # PayLink: Digital Wallet & Bill Payment Platform
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Java-21-orange?logo=openjdk" alt="Java 21" />
+  <img src="https://img.shields.io/badge/Spring%20Boot-3.5.7-6DB33F?logo=springboot" alt="Spring Boot" />
+  <img src="https://img.shields.io/badge/Database-SQL%20Server-CC2927?logo=microsoftsqlserver" alt="SQL Server" />
+  <img src="https://img.shields.io/badge/Build-Maven-C71A36?logo=apachemaven" alt="Maven" />
+  <img src="https://img.shields.io/badge/Containerized-Docker-2496ED?logo=docker" alt="Docker" />
+  <img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions" alt="GitHub Actions" />
+</p>
+
 **PayLink lets customers and agents pay utility bills from an EGP wallet.** It is a Phase 2 university software engineering project with a Spring Boot API, a role-based web portal, and three simulated billers. The full stack runs locally; it does not move real money or contact live billers.
 
 [Architecture](#architecture) · [Payment lifecycle](#payment-lifecycle) · [Run locally](#run-locally) · [API](#api) · [Testing and CI](#testing-and-ci)
