@@ -19,7 +19,7 @@ A customer shouldn't have to visit a utility office to pay a bill. Bringing mult
 
 Suppose the biller accepts a payment, but PayLink times out before it receives the reply. Treating the timeout as a failure could return money that was already sent. Asking the customer to retry as a new payment could charge them twice. PayLink distinguishes an **unconfirmed outcome** from a **confirmed failure** and keeps a record support can investigate.
 
-### Project objectives
+> **Project status:** **Complete Phase 2 system.** All 8 modules (Accounts & Wallet with JWT/BCrypt RBAC, Biller Catalog, Payment Processing & Idempotency, Biller Integration v2, Fees & Commissions, Fraud Checks, RabbitMQ-backed Notifications with DLQ retries, and Nightly Reconciliation + Refunds + Daily Totals) plus a multi-role Web Portal GUI are implemented and verified.
 
 | Objective | How PayLink addresses it |
 | --- | --- |
@@ -138,7 +138,68 @@ Here, `REFUNDED` means that held funds were released after a confirmed payment f
 
 ## Run locally
 
-**Prerequisite:** Docker Desktop or Docker Engine with Compose v2 and Linux containers. Java and Maven are only needed if you want to build or run tests outside Docker.
+The project brief defines four biller integration scenarios. Three adapters are currently implemented; NetCo remains optional and is not seeded as an active catalog item until its CSV batch adapter is delivered:
+
+| Biller | Service | Integration Type |
+|---|---|---|
+| ElectroCo | Electricity | REST / JSON |
+| AquaCo | Water | SOAP-style XML over HTTP |
+| TopUpNet | Mobile Top-up | REST / JSON with asynchronous callback |
+| NetCo | Internet | Daily batch CSV |
+
+These different integration styles are intended to be handled behind a common biller integration boundary.
+
+## Financial & Reliability Principles
+
+PayLink is designed with the following rules in mind:
+
+- **Idempotency:** Repeated payment requests must not result in duplicate charges.
+- **Exact Money Handling:** Use `BigDecimal` for monetary values; never use floating-point types for financial calculations.
+- **Wallet Consistency:** Concurrent transactions must never cause a wallet balance to become negative.
+- **Auditability:** Financial movements must be traceable.
+- **Failure Handling:** A biller outage should not prevent payments to other billers.
+- **Safe Refunds:** Funds should only be released when the payment outcome is known.
+- **Extensibility:** New billers should be added without modifying unrelated business modules.
+
+## Quick Start (Run Everything in Two Commands)
+
+Prerequisites: Docker Desktop (with Docker Compose v2).
+
+1. Configure local environment secrets from the template:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start SQL Server, RabbitMQ, Mock Billers, Backend API, and Web GUI:
+   ```bash
+   docker compose up --build -d
+   ```
+
+Once running, open:
+- **PayLink Web Portal (GUI):** http://localhost:8080
+- **OpenAPI / Swagger UI:** http://localhost:8080/swagger-ui/index.html
+- **RabbitMQ Management Console:** http://localhost:15672 (user/pass in `.env`, default `paylink` / `paylink_local_rabbit`)
+- **Health Check:** http://localhost:8080/actuator/health
+
+### Seeded Demo Accounts (Password: `PayLink@2026`)
+| Role | Phone | Notes |
+|---|---|---|
+| Verified Customer | `01012345678` | Sara Hassan — 2,500.00 EGP seeded balance (30,000 EGP daily limit) |
+| Basic Customer | `01098765432` | Omar Basic — 1,000.00 EGP seeded balance (5,000 EGP daily limit) |
+| Agent | `01000000003` | Karim Agent Shop — earns 40% fee commission on assisted payments |
+| Support Employee | `01000000002` | Nadia Support — payment timeline search, block/unblock, refunds, reconciliation |
+| Administrator | `01000000001` | PayLink Admin — daily totals, catalog, fees/promotions, live config, audit logs, outage lab |
+
+## Getting Started (Detailed)
+
+### Prerequisites
+
+Make sure you have the following installed:
+
+- [Git](https://git-scm.com/)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) or Docker Engine with Docker Compose
+- Java 21 and Maven (only if you want to build or run the application outside Docker)
+
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/MohamedTech98/PayLink.git
