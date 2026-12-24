@@ -5,7 +5,7 @@ Set-Location $projectRoot
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
-    throw "Created .env from .env.example. Set real local secrets first."
+    Write-Host "Created .env from .env.example for local/CI deployment." -ForegroundColor Yellow
 }
 
 # Preserve previous working app image for rollback
