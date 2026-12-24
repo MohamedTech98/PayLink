@@ -1,0 +1,31 @@
+DESIGN PATTERNS USED IN PAYLINK
+
+1. State Pattern
+- Classes: PaymentStateMachine
+- Why in general: Controls valid object state transitions without messy if/else checks.
+- Why in PayLink: Enforces the 8 payment states, keeps COMPLETED/REJECTED/REFUNDED final, and prevents auto-refunding UNKNOWN payments.
+
+2. Adapter + Factory Patterns
+- Classes: BillerPort, BillerAdapterFactory, ElectroCoAdapter, AquaCoAdapter, TopUpNetAdapter
+- Why in general: Translates different external APIs into one interface and picks the right adapter automatically.
+- Why in PayLink: Isolates REST v2 + piasters + HMAC (ElectroCo), SOAP/XML (AquaCo), and async callbacks (TopUpNet), so ElectroCo v2 and new billers do not affect core modules.
+
+3. Strategy Pattern
+- Classes: FeeStrategy, FixedFeeStrategy, PercentageFeeStrategy, TieredFeeStrategy, TopUpMethodStrategy
+- Why in general: Keeps interchangeable rules/formulas separate and easy to extend.
+- Why in PayLink: Handles fixed (2.50 EGP), mobile percentage (1.5%, min 1.00 EGP), and tiered internet fees, plus SIMULATED_CARD vs AGENT_CASH top-up validation using exact BigDecimal math.
+
+4. Chain of Responsibility Pattern
+- Classes: FraudCheckChain, SinglePaymentLimitHandler, AccountStatusCheckHandler, DailyLimitCheckHandler, PersistentVelocityCheckHandler
+- Why in general: Runs validation checks in order and stops at the first failure.
+- Why in PayLink: Runs amount bounds, blocked account, Cairo daily limit (bill amount only), and 60s velocity rule (5 attempts = 10 min block).
+
+5. Command + Observer (Event-Driven) Patterns
+- Classes: PaymentStatusQueryCommand, UnknownPaymentRetryScheduler, PaymentEventRabbitBridge
+- Why in general: Saves actions as retryable tasks and separates events from downstream side effects.
+- Why in PayLink: Retries UNKNOWN payment status at T+1m, T+5m, T+15m and sends committed events (AFTER_COMMIT) to RabbitMQ (retry queue + DLQ) so SMS/Push outages never fail payments.
+
+Supporting Patterns:
+- Hexagonal Architecture (Ports and Adapters): Keeps domain logic independent from HTTP, SQL, and RabbitMQ.
+- Repository Pattern: Separates database queries from business logic.
+- Template Base Class: AbstractHttpBillerAdapter shares HTTP request and timeout logic across billers.

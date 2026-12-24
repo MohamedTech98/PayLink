@@ -394,6 +394,7 @@ final class PayLinkTestHarness implements AutoCloseable {
                 chain.doFilter(req, res);
             } finally {
                 currentReq.remove();
+                org.springframework.security.core.context.SecurityContextHolder.clearContext();
             }
         };
         final SecurityContextHolderAwareRequestFilter secAware = new SecurityContextHolderAwareRequestFilter();
@@ -530,6 +531,7 @@ final class PayLinkTestHarness implements AutoCloseable {
 
     @Override
     public void close() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
         schedulerExecutor.shutdownNow();
         mockServers.forEach(s -> s.stop(0));
     }
